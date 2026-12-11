@@ -1,0 +1,782 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Security Primitives
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn() && request.auth.token.email.lower() == 'oscarfvc82390611@gmail.com';
+    }
+
+    function currentServerCycleKey() {
+      return string(request.time.year()) + '-' + (request.time.month() < 10 ? '0' + string(request.time.month()) : string(request.time.month()));
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (
+        isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidLicenseCode(code) {
+      return code is string && code.size() >= 6 && code.size() <= 40 && code.matches('^[A-Z0-9\\-]+$');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidCustomSubjects(listVal) {
+      return listVal is list
+        && listVal.size() <= 30
+        && (listVal.size() == 0 || (listVal[0] is string && listVal[0].size() >= 1 && listVal[0].size() <= 60));
+    }
+
+    // Validation Blueprint: UserProfile
+    function isValidUserProfile(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'institution', 'defaultLevel',
+          'customSubjects', 'role', 'licenseStatus', 'licenseCode', 'lastPackCode',
+          'aiMonthlyLimit', 'aiBonusCredits', 'aiUsedCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'institution', 'defaultLevel',
+          'customSubjects', 'role', 'licenseStatus', 'licenseCode', 'lastPackCode',
+          'aiMonthlyLimit', 'aiBonusCredits', 'aiUsedCount', 'usageCycleKey',
+          'activeDeviceId', 'activeDeviceLabel', 'deviceSwitchCount',
+          'trialUnlocked', 'trialTokenUsed',
+          'licenseActivatedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid) && data.uid == expectedUid
+        && isValidString(data.email, 3, 200)
+        && isValidString(data.displayName, 1, 120)
+        && isValidString(data.institution, 0, 160)
+        && isValidString(data.defaultLevel, 1, 80)
+        && isValidCustomSubjects(data.customSubjects)
+        && data.role in ['teacher', 'admin']
+        && data.licenseStatus in ['trial', 'lifetime', 'revoked']
+        && isValidString(data.licenseCode, 0, 40)
+        && isValidString(data.lastPackCode, 0, 40)
+        && data.aiMonthlyLimit is int && data.aiMonthlyLimit >= 0 && data.aiMonthlyLimit <= 10000
+        && data.aiBonusCredits is int && data.aiBonusCredits >= 0 && data.aiBonusCredits <= 10000
+        && data.aiUsedCount is int && data.aiUsedCount >= 0 && data.aiUsedCount <= 100000
+        && (!('usageCycleKey' in data) || (data.usageCycleKey is string && data.usageCycleKey.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])$')))
+        && (!('activeDeviceId' in data) || isValidString(data.activeDeviceId, 0, 128))
+        && (!('activeDeviceLabel' in data) || isValidString(data.activeDeviceLabel, 0, 120))
+        && (!('deviceSwitchCount' in data) || (data.deviceSwitchCount is int && data.deviceSwitchCount >= 0 && data.deviceSwitchCount <= 500))
+        && (!('trialUnlocked' in data) || data.trialUnlocked is bool)
+        && (!('trialTokenUsed' in data) || isValidString(data.trialTokenUsed, 0, 40))
+        && (!('licenseActivatedAt' in data) || data.licenseActivatedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: AdminRegistry
+    function isValidAdminRegistry(data, adminUid) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt'])
+        && isValidId(data.uid) && data.uid == adminUid
+        && isValidString(data.email, 3, 200)
+        && isValidId(data.grantedBy)
+        && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: EducationalMaterial
+    function isValidMaterial(data) {
+      return data.keys().hasAll([
+          'ownerId', 'type', 'title', 'subject', 'topic', 'level',
+          'studentAge', 'studentCount', 'duration', 'difficulty',
+          'learningObjective', 'extraInstructions', 'content', 'favorite',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'type', 'title', 'subject', 'topic', 'level',
+          'studentAge', 'studentCount', 'duration', 'difficulty',
+          'learningObjective', 'extraInstructions', 'content', 'favorite',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.type in ['clase', 'taller', 'evaluacion', 'presentacion', 'guia']
+        && isValidString(data.title, 1, 200)
+        && isValidString(data.subject, 1, 100)
+        && isValidString(data.topic, 1, 200)
+        && isValidString(data.level, 1, 80)
+        && isValidString(data.studentAge, 0, 40)
+        && data.studentCount is int && data.studentCount >= 1 && data.studentCount <= 500
+        && isValidString(data.duration, 1, 60)
+        && data.difficulty in ['Básica', 'Intermedia', 'Avanzada']
+        && isValidString(data.learningObjective, 0, 600)
+        && isValidString(data.extraInstructions, 0, 1000)
+        && data.content is map
+        && data.favorite is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: AssistantMessage
+    function isValidChatMessage(data) {
+      return data.keys().hasAll(['ownerId', 'role', 'text', 'subject', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'role', 'text', 'subject', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.role in ['user', 'assistant']
+        && isValidString(data.text, 1, 12000)
+        && isValidString(data.subject, 0, 100)
+        && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: CommercialLicense
+    function isValidLicense(data, codeId) {
+      return data.keys().hasAll([
+          'code', 'type', 'status', 'monthlyLimit', 'bonusCredits',
+          'priceCop', 'notes', 'assignedToUid', 'assignedToEmail',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'code', 'type', 'status', 'monthlyLimit', 'bonusCredits',
+          'priceCop', 'notes', 'reservedEmail', 'buyerName', 'buyerPhone',
+          'paymentMethod', 'paymentStatus', 'assignedToUid', 'assignedToEmail',
+          'createdByUid', 'activatedAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidLicenseCode(data.code) && data.code == codeId
+        && data.type in ['lifetime', 'pack']
+        && data.status in ['available', 'active', 'revoked']
+        && data.monthlyLimit is int && data.monthlyLimit >= 0 && data.monthlyLimit <= 10000
+        && data.bonusCredits is int && data.bonusCredits >= 0 && data.bonusCredits <= 10000
+        && data.priceCop is int && data.priceCop >= 0 && data.priceCop <= 50000000
+        && isValidString(data.notes, 0, 300)
+        && (!('reservedEmail' in data) || isValidString(data.reservedEmail, 0, 200))
+        && (!('buyerName' in data) || isValidString(data.buyerName, 0, 140))
+        && (!('buyerPhone' in data) || isValidString(data.buyerPhone, 0, 40))
+        && (!('paymentMethod' in data) || data.paymentMethod in ['Nequi', 'Daviplata', 'Bancolombia', 'Efectivo', 'Transferencia', 'Otro'])
+        && (!('paymentStatus' in data) || data.paymentStatus in ['paid', 'pending', 'refunded'])
+        && isValidString(data.assignedToUid, 0, 128)
+        && isValidString(data.assignedToEmail, 0, 200)
+        && isValidId(data.createdByUid)
+        && (!('activatedAt' in data) || data.activatedAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation Blueprint: UsageLog
+    function isValidUsageLog(data) {
+      return data.keys().hasAll(['ownerId', 'moduleType', 'subject', 'level', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'moduleType', 'subject', 'level', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.moduleType in ['clase', 'taller', 'evaluacion', 'presentacion', 'guia', 'asistente']
+        && isValidString(data.subject, 1, 100)
+        && isValidString(data.level, 1, 80)
+        && data.createdAt is timestamp;
+    }
+
+    // Validation Blueprint: SystemConfig
+    function isValidSystemConfig(data) {
+      return data.keys().hasAll([
+          'trialLimit', 'lifetimeMonthlyLimit', 'defaultPackCredits',
+          'lifetimePriceCop', 'packPriceCop', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'trialLimit', 'lifetimeMonthlyLimit', 'defaultPackCredits',
+          'lifetimePriceCop', 'packPriceCop', 'requireLicenseToUse',
+          'trialLinkEnabled', 'trialLinkToken', 'updatedAt'
+        ])
+        && data.trialLimit is int && data.trialLimit >= 1 && data.trialLimit <= 1000
+        && data.lifetimeMonthlyLimit is int && data.lifetimeMonthlyLimit >= 10 && data.lifetimeMonthlyLimit <= 10000
+        && data.defaultPackCredits is int && data.defaultPackCredits >= 5 && data.defaultPackCredits <= 5000
+        && data.lifetimePriceCop is int && data.lifetimePriceCop >= 0 && data.lifetimePriceCop <= 50000000
+        && data.packPriceCop is int && data.packPriceCop >= 0 && data.packPriceCop <= 50000000
+        && (!('requireLicenseToUse' in data) || data.requireLicenseToUse is bool)
+        && (!('trialLinkEnabled' in data) || data.trialLinkEnabled is bool)
+        && (!('trialLinkToken' in data) || (data.trialLinkToken is string && data.trialLinkToken.size() >= 4 && data.trialLinkToken.size() <= 40 && data.trialLinkToken.matches('^[A-Z0-9\\-]+$')))
+        && data.updatedAt is timestamp;
+    }
+
+    // Official 15-Credit Trial Link Token Validator
+    function isValidTrialInviteToken(token) {
+      return token is string
+        && token.size() >= 4
+        && (
+          (
+            exists(/databases/$(database)/documents/systemConfig/global)
+            && (!('trialLinkEnabled' in get(/databases/$(database)/documents/systemConfig/global).data) || get(/databases/$(database)/documents/systemConfig/global).data.trialLinkEnabled == true)
+            && (
+              ('trialLinkToken' in get(/databases/$(database)/documents/systemConfig/global).data && token == get(/databases/$(database)/documents/systemConfig/global).data.trialLinkToken)
+              || (!('trialLinkToken' in get(/databases/$(database)/documents/systemConfig/global).data) && token == 'AULA15')
+            )
+          )
+          || (!exists(/databases/$(database)/documents/systemConfig/global) && token == 'AULA15')
+        );
+    }
+
+    // Authoritative Trial Credit Limit (defaults to 15 when systemConfig/global is absent)
+    function getSystemTrialLimit() {
+      return exists(/databases/$(database)/documents/systemConfig/global)
+        && 'trialLimit' in get(/databases/$(database)/documents/systemConfig/global).data
+        ? get(/databases/$(database)/documents/systemConfig/global).data.trialLimit
+        : 15;
+    }
+
+    // Atomic License Redemption Helpers (Pillar 7: existsAfter / getAfter)
+    function isAtomicLifetimeActivation(userId) {
+      let code = incoming().licenseCode;
+      let beforeLic = get(/databases/$(database)/documents/licenses/$(code)).data;
+      let afterLic = getAfter(/databases/$(database)/documents/licenses/$(code)).data;
+      return isValidLicenseCode(code)
+        && beforeLic.status == 'available'
+        && beforeLic.type == 'lifetime'
+        && (!('reservedEmail' in beforeLic) || beforeLic.reservedEmail == '' || beforeLic.reservedEmail == request.auth.token.email.lower())
+        && afterLic.status == 'active'
+        && afterLic.assignedToUid == userId
+        && incoming().licenseStatus == 'lifetime'
+        && incoming().aiMonthlyLimit == beforeLic.monthlyLimit
+        && incoming().aiBonusCredits == existing().aiBonusCredits + beforeLic.bonusCredits
+        && incoming().aiUsedCount == 0
+        && incoming().usageCycleKey == currentServerCycleKey()
+        && incoming().licenseActivatedAt == request.time
+        && incoming().updatedAt == request.time;
+    }
+
+    function isAtomicPackActivation(userId) {
+      let code = incoming().lastPackCode;
+      let beforeLic = get(/databases/$(database)/documents/licenses/$(code)).data;
+      let afterLic = getAfter(/databases/$(database)/documents/licenses/$(code)).data;
+      return isValidLicenseCode(code)
+        && beforeLic.status == 'available'
+        && beforeLic.type == 'pack'
+        && afterLic.status == 'active'
+        && afterLic.assignedToUid == userId
+        && incoming().aiBonusCredits == existing().aiBonusCredits + beforeLic.bonusCredits
+        && incoming().updatedAt == request.time;
+    }
+
+    // 1. /users/{userId} — PII Isolated to Owner or Admin
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().email == request.auth.token.email
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().licenseCode == ''
+        && incoming().lastPackCode == ''
+        && incoming().aiBonusCredits == 0
+        && incoming().aiUsedCount == 0
+        && 'usageCycleKey' in incoming()
+        && incoming().usageCycleKey == currentServerCycleKey()
+        && (
+          !('trialUnlocked' in incoming())
+          || incoming().trialUnlocked == false
+          || (incoming().trialUnlocked == true && 'trialTokenUsed' in incoming() && isValidTrialInviteToken(incoming().trialTokenUsed))
+        )
+        && (
+          (incoming().role == 'teacher' && incoming().licenseStatus == 'trial' && incoming().aiMonthlyLimit <= getSystemTrialLimit())
+          || (isBootstrappedAdmin() && incoming().role == 'admin' && incoming().licenseStatus == 'lifetime' && incoming().aiMonthlyLimit <= 1000)
+        );
+
+      allow update: if isValidId(userId)
+        && isSignedIn()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Administrator management
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'role', 'licenseStatus', 'licenseCode', 'aiMonthlyLimit', 'aiBonusCredits',
+            'aiUsedCount', 'usageCycleKey', 'activeDeviceId', 'activeDeviceLabel',
+            'deviceSwitchCount', 'trialUnlocked', 'trialTokenUsed', 'updatedAt'
+          ]))
+          // Tier 2A: Teacher updates profile preferences and custom subjects
+          || (isOwner(userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'institution', 'defaultLevel', 'customSubjects', 'updatedAt'
+              ]))
+          // Tier 2B: Teacher increments AI usage counter by 1 within quota
+          || (isOwner(userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['aiUsedCount', 'updatedAt'])
+              && existing().licenseStatus != 'revoked'
+              && (
+                existing().licenseStatus == 'lifetime'
+                || isAdmin()
+                || ('trialUnlocked' in existing() && existing().trialUnlocked == true)
+                || (
+                  exists(/databases/$(database)/documents/systemConfig/global)
+                  && 'requireLicenseToUse' in get(/databases/$(database)/documents/systemConfig/global).data
+                  && get(/databases/$(database)/documents/systemConfig/global).data.requireLicenseToUse == false
+                )
+              )
+              && existing().aiUsedCount < (existing().aiMonthlyLimit + existing().aiBonusCredits)
+              && incoming().aiUsedCount == existing().aiUsedCount + 1)
+          // Tier 2C: Atomic Lifetime License activation
+          || (isOwner(userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'licenseStatus', 'licenseCode', 'licenseActivatedAt', 'aiMonthlyLimit',
+                'aiBonusCredits', 'aiUsedCount', 'usageCycleKey', 'updatedAt'
+              ])
+              && isAtomicLifetimeActivation(userId))
+          // Tier 2D: Atomic Extra Generation Pack activation
+          || (isOwner(userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'lastPackCode', 'aiBonusCredits', 'updatedAt'
+              ])
+              && isAtomicPackActivation(userId))
+          // Tier 2E: Automatic Monthly Quota Renewal for Active Lifetime Licenses (strictly 1x per calendar month)
+          || (isOwner(userId)
+              && existing().licenseStatus == 'lifetime'
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'aiUsedCount', 'usageCycleKey', 'deviceSwitchCount', 'updatedAt'
+              ])
+              && incoming().usageCycleKey == currentServerCycleKey()
+              && (!('usageCycleKey' in existing()) || existing().usageCycleKey != incoming().usageCycleKey)
+              && incoming().aiUsedCount == 0
+              && incoming().deviceSwitchCount == 0)
+          // Tier 2F: Single Active Device Binding (Anti-Account Sharing)
+          || (isOwner(userId)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'activeDeviceId', 'activeDeviceLabel', 'deviceSwitchCount', 'updatedAt'
+              ])
+              && incoming().deviceSwitchCount >= (('deviceSwitchCount' in existing()) ? existing().deviceSwitchCount : 0)
+              && incoming().deviceSwitchCount <= (('deviceSwitchCount' in existing()) ? existing().deviceSwitchCount + 1 : 1))
+          // Tier 2G: One-Time Official 15-Credit Trial Link Activation
+          || (isOwner(userId)
+              && existing().licenseStatus == 'trial'
+              && (!('trialUnlocked' in existing()) || existing().trialUnlocked == false)
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'trialUnlocked', 'trialTokenUsed', 'aiMonthlyLimit', 'updatedAt'
+              ])
+              && incoming().trialUnlocked == true
+              && isValidTrialInviteToken(incoming().trialTokenUsed)
+              && incoming().aiMonthlyLimit == getSystemTrialLimit())
+        );
+
+      allow delete: if false;
+    }
+
+    // 2. /admins/{adminUid} — Admin Registry
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(adminUid)
+        && isAdmin()
+        && isValidAdminRegistry(incoming(), adminUid)
+        && incoming().grantedBy == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(adminUid) && isAdmin() && adminUid != request.auth.uid;
+    }
+
+    // 3. /materials/{materialId} — Strictly Private Teacher Library
+    match /materials/{materialId} {
+      allow get: if isValidId(materialId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isValidId(materialId)
+        && isSignedIn()
+        && isValidMaterial(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isValidId(materialId)
+        && isSignedIn()
+        && isValidMaterial(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().type == existing().type
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['favorite', 'updatedAt'])
+          || incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'subject', 'topic', 'level', 'studentAge', 'studentCount',
+            'duration', 'difficulty', 'learningObjective', 'extraInstructions',
+            'content', 'favorite', 'updatedAt'
+          ])
+        );
+
+      allow delete: if isValidId(materialId) && isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+
+    // 4. /chatMessages/{messageId} — Strictly Private Teacher AI Assistant Chat
+    match /chatMessages/{messageId} {
+      allow get: if isValidId(messageId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isValidId(messageId)
+        && isSignedIn()
+        && isValidChatMessage(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if false;
+      allow delete: if isValidId(messageId) && isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+
+    // 5. /licenses/{code} — Commercial One-Time Licenses & Generation Packs
+    match /licenses/{code} {
+      // Single code lookup allowed for verified users ONLY by exact code (no listing!)
+      allow get: if isValidLicenseCode(code) && isSignedIn();
+      allow list: if isAdmin();
+
+      allow create: if isValidLicenseCode(code)
+        && isAdmin()
+        && isValidLicense(incoming(), code)
+        && incoming().status == 'available'
+        && incoming().assignedToUid == ''
+        && incoming().assignedToEmail == ''
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidLicenseCode(code)
+        && isSignedIn()
+        && isValidLicense(incoming(), code)
+        && incoming().code == existing().code
+        && incoming().type == existing().type
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Admin revokes, reactivates, or adjusts license & sales metadata
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'monthlyLimit', 'bonusCredits', 'priceCop', 'notes', 'reservedEmail',
+            'buyerName', 'buyerPhone', 'paymentMethod', 'paymentStatus',
+            'assignedToUid', 'assignedToEmail', 'updatedAt'
+          ]))
+          // Tier 2: Teacher atomically claims an available code together with their user profile update
+          || (existing().status == 'available'
+              && (!('reservedEmail' in existing()) || existing().reservedEmail == '' || existing().reservedEmail == request.auth.token.email.lower())
+              && incoming().status == 'active'
+              && incoming().assignedToUid == request.auth.uid
+              && incoming().assignedToEmail == request.auth.token.email
+              && incoming().activatedAt == request.time
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'assignedToUid', 'assignedToEmail', 'activatedAt', 'updatedAt'
+              ])
+              && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.updatedAt == request.time)
+        );
+
+      allow delete: if isValidLicenseCode(code) && isAdmin() && existing().status == 'available';
+    }
+
+    // 6. /usageLogs/{logId} — Usage Analytics (Owner creates/reads own; Admin reads all)
+    match /usageLogs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(logId)
+        && isSignedIn()
+        && isValidUsageLog(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 7. /systemConfig/{configId} — Global Commercial & Quota Config
+    match /systemConfig/{configId} {
+      allow get: if configId == 'global' && isSignedIn();
+      allow list: if false;
+      allow create, update: if configId == 'global'
+        && isAdmin()
+        && isValidSystemConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // ============================================================
+    // CALIFICADOR IA — QR SECURITY & GRADING PROTECTION RULES
+    // ============================================================
+
+    function isValidQrToken(token) {
+      return token is string && token.size() >= 12 && token.size() <= 40 && token.matches('^QR-[A-Z0-9]{10,32}$');
+    }
+
+    function isValidQrSecurity(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid', 'pinHash', 'pinSalt', 'secretMode', 'pinVersion',
+          'maxAttempts', 'lockoutMinutes', 'failedAttempts', 'lockedUntilMs',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'pinHash', 'pinSalt', 'secretMode', 'pinVersion',
+          'maxAttempts', 'lockoutMinutes', 'failedAttempts', 'lockedUntilMs',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid) && data.uid == expectedUid
+        && isValidString(data.pinHash, 64, 160)
+        && isValidString(data.pinSalt, 32, 64)
+        && data.secretMode in ['pin', 'password']
+        && data.pinVersion is int && data.pinVersion >= 1 && data.pinVersion <= 1000000
+        && data.maxAttempts is int && data.maxAttempts >= 3 && data.maxAttempts <= 10
+        && data.lockoutMinutes is int && data.lockoutMinutes >= 5 && data.lockoutMinutes <= 60
+        && data.failedAttempts is int && data.failedAttempts >= 0 && data.failedAttempts <= 100
+        && data.lockedUntilMs is int && data.lockedUntilMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEvaluationQr(data, expectedToken) {
+      return data.keys().hasAll([
+          'qrToken', 'evaluationId', 'ownerId', 'evaluationTitle',
+          'subject', 'level', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'qrToken', 'evaluationId', 'ownerId', 'evaluationTitle',
+          'subject', 'level', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidQrToken(data.qrToken) && data.qrToken == expectedToken
+        && isValidId(data.evaluationId)
+        && isValidId(data.ownerId)
+        && isValidString(data.evaluationTitle, 1, 200)
+        && isValidString(data.subject, 1, 100)
+        && isValidString(data.level, 1, 80)
+        && data.status in ['active', 'revoked']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGradingItemList(items) {
+      return items is list
+        && items.size() <= 40
+        && (items.size() == 0 || items[0] is map);
+    }
+
+    function isValidGradingRecord(data) {
+      return data.keys().hasAll([
+          'ownerId', 'evaluationId', 'qrToken', 'evaluationTitle', 'subject',
+          'studentLabel', 'scoreEarned', 'totalPoints', 'percentage',
+          'gradeScale5', 'overallFeedback', 'itemResults', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'evaluationId', 'qrToken', 'evaluationTitle', 'subject',
+          'studentLabel', 'scoreEarned', 'totalPoints', 'percentage',
+          'gradeScale5', 'overallFeedback', 'itemResults', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.evaluationId)
+        && isValidString(data.qrToken, 0, 40)
+        && isValidString(data.evaluationTitle, 1, 200)
+        && isValidString(data.subject, 1, 100)
+        && isValidString(data.studentLabel, 1, 120)
+        && data.scoreEarned is number && data.scoreEarned >= 0 && data.scoreEarned <= 10000
+        && data.totalPoints is number && data.totalPoints > 0 && data.totalPoints <= 10000
+        && data.percentage is number && data.percentage >= 0 && data.percentage <= 100
+        && data.gradeScale5 is number && data.gradeScale5 >= 0 && data.gradeScale5 <= 5
+        && isValidString(data.overallFeedback, 0, 3000)
+        && isValidGradingItemList(data.itemResults)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidQrAuditLog(data) {
+      return data.keys().hasAll(['ownerId', 'eventType', 'severity', 'qrToken', 'details', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'eventType', 'severity', 'qrToken', 'details', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.eventType in [
+          'pin_configured', 'pin_changed', 'pin_reset_reauth',
+          'pin_verify_success', 'pin_verify_failed', 'lockout_triggered',
+          'qr_generated', 'qr_revoked', 'qr_scanned_valid',
+          'qr_scan_denied', 'grading_completed'
+        ]
+        && data.severity in ['info', 'warning', 'alert']
+        && isValidString(data.qrToken, 0, 40)
+        && isValidString(data.details, 1, 400)
+        && data.createdAt is timestamp;
+    }
+
+    // 8. /qrSecurity/{userId} — Strictly Private Teacher PIN/Password Hash & Lockout
+    match /qrSecurity/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidQrSecurity(incoming(), userId)
+        && incoming().failedAttempts == 0
+        && incoming().lockedUntilMs == 0
+        && incoming().pinVersion == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidQrSecurity(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Action A: Update failed attempt counter / lockout window
+          incoming().diff(existing()).affectedKeys().hasOnly(['failedAttempts', 'lockedUntilMs', 'updatedAt'])
+          // Action B: Change or reset PIN/password (must increment pinVersion)
+          || (incoming().diff(existing()).affectedKeys().hasOnly([
+                'pinHash', 'pinSalt', 'secretMode', 'pinVersion', 'failedAttempts', 'lockedUntilMs', 'updatedAt'
+              ])
+              && incoming().pinVersion > existing().pinVersion)
+          // Action C: Update attempt limit / lockout duration policy
+          || incoming().diff(existing()).affectedKeys().hasOnly(['maxAttempts', 'lockoutMinutes', 'updatedAt'])
+        );
+
+      allow delete: if false;
+    }
+
+    // 9. /evaluationQrs/{qrToken} — Unique Opaque QR Bound to Owner & Evaluation
+    match /evaluationQrs/{qrToken} {
+      // Strictly owner-only: students and other teachers NEVER read any evaluation QR record
+      allow get: if isValidQrToken(qrToken) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isValidQrToken(qrToken)
+        && isSignedIn()
+        && isValidEvaluationQr(incoming(), qrToken)
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/materials/$(incoming().evaluationId))
+        && get(/databases/$(database)/documents/materials/$(incoming().evaluationId)).data.ownerId == request.auth.uid
+        && get(/databases/$(database)/documents/materials/$(incoming().evaluationId)).data.type == 'evaluacion';
+
+      allow update: if isValidQrToken(qrToken)
+        && isSignedIn()
+        && isValidEvaluationQr(incoming(), qrToken)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().evaluationId == existing().evaluationId
+        && incoming().qrToken == existing().qrToken
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isValidQrToken(qrToken) && isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+
+    // 10. /gradingRecords/{recordId} — Strictly Private Student Grades Owned by Teacher
+    match /gradingRecords/{recordId} {
+      allow get: if isValidId(recordId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isValidId(recordId)
+        && isSignedIn()
+        && isValidGradingRecord(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/materials/$(incoming().evaluationId))
+        && get(/databases/$(database)/documents/materials/$(incoming().evaluationId)).data.ownerId == request.auth.uid;
+
+      allow update: if isValidId(recordId)
+        && isSignedIn()
+        && isValidGradingRecord(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().evaluationId == existing().evaluationId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'studentLabel', 'scoreEarned', 'percentage', 'gradeScale5', 'overallFeedback', 'itemResults', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(recordId) && isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+
+    // 11. /qrAuditLogs/{logId} — Immutable Append-Only Security Audit Log
+    match /qrAuditLogs/{logId} {
+      allow get: if isValidId(logId) && isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isValidId(logId)
+        && isSignedIn()
+        && isValidQrAuditLog(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 12. /adminSecurity/{adminUid} — Strictly Private Admin Panel Passkey Hash & Lockout
+    function isValidAdminSecurity(data, expectedUid) {
+      return data.keys().hasAll([
+          'uid', 'passHash', 'passSalt', 'passVersion',
+          'failedAttempts', 'lockedUntilMs', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'passHash', 'passSalt', 'passVersion',
+          'failedAttempts', 'lockedUntilMs', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid) && data.uid == expectedUid
+        && isValidString(data.passHash, 64, 160)
+        && isValidString(data.passSalt, 32, 64)
+        && data.passVersion is int && data.passVersion >= 1 && data.passVersion <= 1000000
+        && data.failedAttempts is int && data.failedAttempts >= 0 && data.failedAttempts <= 100
+        && data.lockedUntilMs is int && data.lockedUntilMs >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /adminSecurity/{adminUid} {
+      allow get: if isValidId(adminUid) && isAdmin() && isOwner(adminUid);
+      allow list: if false;
+
+      allow create: if isValidId(adminUid)
+        && isAdmin()
+        && isOwner(adminUid)
+        && isValidAdminSecurity(incoming(), adminUid)
+        && incoming().failedAttempts == 0
+        && incoming().lockedUntilMs == 0
+        && incoming().passVersion == 1
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(adminUid)
+        && isAdmin()
+        && isOwner(adminUid)
+        && isValidAdminSecurity(incoming(), adminUid)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['failedAttempts', 'lockedUntilMs', 'updatedAt'])
+          || (incoming().diff(existing()).affectedKeys().hasOnly([
+                'passHash', 'passSalt', 'passVersion', 'failedAttempts', 'lockedUntilMs', 'updatedAt'
+              ])
+              && incoming().passVersion > existing().passVersion)
+        );
+
+      allow delete: if false;
+    }
+  }
+}

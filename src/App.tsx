@@ -1,0 +1,838 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import { doc, onSnapshot } from 'firebase/firestore';
+import {
+  BookOpen,
+  FileSpreadsheet,
+  FileText,
+  FolderOpen,
+  GraduationCap,
+  Headphones,
+  Home,
+  Loader2,
+  LogOut,
+  Menu,
+  MessageSquare,
+  Presentation,
+  QrCode,
+  Shield,
+  Smartphone,
+  User as UserIcon,
+  X,
+} from 'lucide-react';
+import { DEFAULT_SYSTEM_CONFIG } from './constants/education';
+import { auth, db, signInWithGoogle, signOutUser } from './lib/firebase';
+import type { AdminSessionState } from './services/adminSecurityService';
+import {
+  activateOfficialTrialLink,
+  checkAndRenewMonthlyQuota,
+  checkIsUserAdmin,
+  ensureUserProfile,
+  fetchAuthoritativeServerTime,
+  getOrCreateLocalDeviceId,
+  getSystemConfig,
+  listUserMaterials,
+  registerActiveDevice,
+} from './services/firestoreService';
+import {
+  apiRevokeGradingSession,
+  extractQrTokenFromText,
+  type GradingSessionState,
+} from './services/qrSecurityService';
+import type {
+  AppSection,
+  EducationalMaterial,
+  ServerTimeInfo,
+  SystemConfig,
+  UserProfile,
+} from './types';
+import { AdminPanelView } from './components/AdminPanelView';
+import { AssistantView } from './components/AssistantView';
+import { AulaListaLogo } from './components/AulaListaLogo';
+import { CalificadorView } from './components/CalificadorView';
+import { DashboardHome } from './components/DashboardHome';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { LandingView } from './components/LandingView';
+import { LibraryView } from './components/LibraryView';
+import { LicenseRequiredGate } from './components/LicenseRequiredGate';
+import { ModuleGenerator } from './components/ModuleGenerator';
+import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
+import { ProfileView } from './components/ProfileView';
+import { StudentQrNoticeView } from './components/StudentQrNoticeView';
+import { SupportView } from './components/SupportView';
+
+const SECTION_LABELS: Record<AppSection, string> = {
+  inicio: 'Panel Principal',
+  clase: 'Crear Clases',
+  taller: 'Crear Talleres',
+  evaluacion: 'Evaluaciones',
+  presentacion: 'Presentaciones',
+  guia: 'Guías de Aprendizaje',
+  calificador: 'Calificador IA (QR)',
+  asistente: 'Asistente Educativo IA',
+  biblioteca: 'Mi Biblioteca',
+  perfil: 'Mi Perfil',
+  soporte: 'Contacto y Soporte',
+  admin: 'Panel Administrativo',
+};
+
+function AulaListaWorkspace() {
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [authError, setAuthError] = useState<string | null>(null);
+
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [systemConfig, setSystemConfig] = useState<SystemConfig>(DEFAULT_SYSTEM_CONFIG);
+  const [serverTime, setServerTime] = useState<ServerTimeInfo | null>(null);
+  const [materials, setMaterials] = useState<EducationalMaterial[]>([]);
+  const [loadingMaterials, setLoadingMaterials] = useState(false);
+
+  const [section, setSection] = useState<AppSection>('inicio');
+  const [selectedLibraryMaterial, setSelectedLibraryMaterial] = useState<EducationalMaterial | null>(
+    null
+  );
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Security: Grading PIN & Admin Passkey session tokens are held STRICTLY in React memory
+  const [gradingSession, setGradingSession] = useState<GradingSessionState | null>(null);
+  const [adminSession, setAdminSession] = useState<AdminSessionState | null>(null);
+
+  // Anti-Account Sharing: Single Active Device ID & live conflict detection
+  const localDeviceId = useMemo(() => getOrCreateLocalDeviceId(), []);
+  const [deviceConflictLabel, setDeviceConflictLabel] = useState<string | null>(null);
+  const [reclaimingDevice, setReclaimingDevice] = useState(false);
+
+  const [pendingQrToken, setPendingQrToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const param = new URLSearchParams(window.location.search).get('qr');
+    return param ? extractQrTokenFromText(param) : null;
+  });
+
+  // Official Trial Link (?plan=prueba&t=...) & Official Sales Link (?plan=licencia&codigo=...)
+  const [entryPlan, setEntryPlan] = useState<'prueba' | 'licencia' | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const p = new URLSearchParams(window.location.search).get('plan')?.toLowerCase();
+    return p === 'prueba' || p === 'licencia' ? p : null;
+  });
+  const [pendingTrialToken, setPendingTrialToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('plan')?.toLowerCase() !== 'prueba') return null;
+    return params.get('t')?.trim().toUpperCase() || null;
+  });
+  const [pendingLicenseCode, setPendingLicenseCode] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const code = new URLSearchParams(window.location.search).get('codigo')?.trim().toUpperCase();
+    return code && code.length >= 6 ? code.slice(0, 40) : null;
+  });
+  const [trialBannerMessage, setTrialBannerMessage] = useState<string | null>(null);
+
+  const refreshProfileAndConfig = useCallback(async (firebaseUser: User, bindDevice = false) => {
+    const authServerTime = await fetchAuthoritativeServerTime(true);
+    setServerTime(authServerTime);
+    const [initialProf, adminFlag, cfg] = await Promise.all([
+      ensureUserProfile(firebaseUser, authServerTime.currentCycleKey),
+      checkIsUserAdmin(firebaseUser),
+      getSystemConfig().catch(() => DEFAULT_SYSTEM_CONFIG),
+    ]);
+    let prof = await checkAndRenewMonthlyQuota(initialProf, authServerTime.currentCycleKey);
+    if (bindDevice) {
+      prof = await registerActiveDevice(prof);
+      setDeviceConflictLabel(null);
+    }
+    setProfile(prof);
+    setIsAdmin(adminFlag);
+    setSystemConfig(cfg);
+  }, []);
+
+  const refreshMaterials = useCallback(async (uid: string) => {
+    setLoadingMaterials(true);
+    try {
+      const list = await listUserMaterials(uid);
+      setMaterials(list);
+    } finally {
+      setLoadingMaterials(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (firebaseUser) => {
+      setUser(firebaseUser);
+      if (firebaseUser) {
+        try {
+          await refreshProfileAndConfig(firebaseUser, true);
+          await refreshMaterials(firebaseUser.uid);
+        } catch (err) {
+          console.error('Error initializing user workspace:', err);
+          setAuthError(
+            err instanceof Error
+              ? err.message
+              : 'No se pudo cargar tu cuenta docente. Intenta de nuevo.'
+          );
+        }
+      } else {
+        setProfile(null);
+        setIsAdmin(false);
+        setMaterials([]);
+        setGradingSession(null);
+        setAdminSession(null);
+        setDeviceConflictLabel(null);
+        setSection('inicio');
+      }
+      setAuthReady(true);
+    });
+    return unsub;
+  }, [refreshProfileAndConfig, refreshMaterials]);
+
+  // Real-time listener on user profile to enforce single active device per license
+  useEffect(() => {
+    if (!user) return;
+    const unsub = onSnapshot(
+      doc(db, 'users', user.uid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const live = snap.data() as UserProfile;
+        setProfile(live);
+        if (live.activeDeviceId && live.activeDeviceId !== localDeviceId) {
+          setDeviceConflictLabel(live.activeDeviceLabel || 'otro dispositivo');
+        } else {
+          setDeviceConflictLabel(null);
+        }
+      },
+      () => {
+        // Ignore transient snapshot listener errors
+      }
+    );
+    return unsub;
+  }, [user, localDeviceId]);
+
+  // Keep server clock synchronized and automatically renew lifetime credits across Day-1 midnight even if tab stays open
+  useEffect(() => {
+    if (!user || !profile) return;
+    let active = true;
+
+    const syncServerCycle = async () => {
+      const freshTime = await fetchAuthoritativeServerTime(true);
+      if (!active) return;
+      setServerTime(freshTime);
+      if (profile.licenseStatus === 'lifetime' && profile.usageCycleKey !== freshTime.currentCycleKey) {
+        const renewed = await checkAndRenewMonthlyQuota(profile, freshTime.currentCycleKey);
+        if (active) setProfile(renewed);
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void syncServerCycle();
+    }, 5 * 60 * 1000);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        void syncServerCycle();
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      active = false;
+      window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
+  }, [user, profile]);
+
+  const handleReclaimDevice = async () => {
+    if (!profile) return;
+    setReclaimingDevice(true);
+    try {
+      const updated = await registerActiveDevice(profile);
+      setProfile(updated);
+      setDeviceConflictLabel(null);
+    } finally {
+      setReclaimingDevice(false);
+    }
+  };
+
+  // If an authenticated teacher arrived via /?qr=QR-..., clean URL and route to Calificador IA (PIN gate)
+  useEffect(() => {
+    if (user && profile && pendingQrToken) {
+      if (typeof window !== 'undefined' && window.location.search.includes('qr=')) {
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+      setSection('calificador');
+    }
+  }, [user, profile, pendingQrToken]);
+
+  // Handle Official 15-Credit Trial Link (?plan=prueba&t=...) once signed in
+  useEffect(() => {
+    if (!user || !profile || !pendingTrialToken) return;
+    let active = true;
+    const run = async () => {
+      const result = await activateOfficialTrialLink(profile, pendingTrialToken, systemConfig);
+      if (!active) return;
+      if (result.unlocked) {
+        setProfile(result.profile);
+      }
+      if (result.message) {
+        setTrialBannerMessage(result.message);
+      }
+      setPendingTrialToken(null);
+      setEntryPlan(null);
+      if (typeof window !== 'undefined' && window.location.search.includes('plan=')) {
+        window.history.replaceState({}, '', window.location.pathname);
+      }
+    };
+    void run();
+    return () => {
+      active = false;
+    };
+  }, [user, profile, pendingTrialToken, systemConfig]);
+
+  // Handle Official Sales Link (?plan=licencia&codigo=...) once signed in
+  useEffect(() => {
+    if (!user || !profile || entryPlan !== 'licencia') return;
+    if (typeof window !== 'undefined' && window.location.search.includes('plan=')) {
+      window.history.replaceState({}, '', window.location.pathname);
+    }
+    if (profile.licenseStatus !== 'lifetime' && !isAdmin) {
+      setSection('clase');
+    }
+    setEntryPlan(null);
+  }, [user, profile, entryPlan, isAdmin]);
+
+  const handleSignIn = async () => {
+    setAuthError(null);
+    try {
+      await signInWithGoogle();
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (msg.includes('popup-closed-by-user')) {
+        setAuthError('Inicio de sesión cancelado. Intenta nuevamente cuando estés listo.');
+      } else {
+        setAuthError('No fue posible iniciar sesión con Google. Verifica que las ventanas emergentes estén permitidas.');
+      }
+    }
+  };
+
+  const handleSignOut = async () => {
+    await apiRevokeGradingSession();
+    setGradingSession(null);
+    setAdminSession(null);
+    setDeviceConflictLabel(null);
+    await signOutUser();
+    setMobileMenuOpen(false);
+  };
+
+  const navigateTo = (target: AppSection) => {
+    if (target === 'admin' && !isAdmin) return;
+    if (target !== 'biblioteca') {
+      setSelectedLibraryMaterial(null);
+    }
+    setSection(target);
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenCalificador = (qrToken?: string) => {
+    if (qrToken) {
+      setPendingQrToken(qrToken);
+    }
+    setSelectedLibraryMaterial(null);
+    setSection('calificador');
+    setMobileMenuOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleOpenMaterial = (mat: EducationalMaterial) => {
+    setSelectedLibraryMaterial(mat);
+    setSection('biblioteca');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleMaterialSaved = (saved: EducationalMaterial) => {
+    setMaterials((prev) => {
+      const exists = prev.some((m) => m.id === saved.id);
+      if (exists) {
+        return prev.map((m) => (m.id === saved.id ? saved : m));
+      }
+      return [saved, ...prev];
+    });
+  };
+
+  // Loading gate
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#0B1F3A] text-white flex flex-col items-center justify-center p-6 gap-5">
+        <AulaListaLogo variant="light" size="lg" />
+        <div className="flex items-center gap-2.5 text-sm text-blue-200">
+          <Loader2 className="w-4 h-4 animate-spin text-[#06B6D4]" />
+          <span>Cargando tu espacio docente...</span>
+        </div>
+      </div>
+    );
+  }
+
+  // Public Landing + Login (or Zero-Leak Student QR Notice if arrived via /?qr=...)
+  if (!user || !profile) {
+    if (pendingQrToken) {
+      return (
+        <>
+          <StudentQrNoticeView
+            qrToken={pendingQrToken}
+            onSignIn={handleSignIn}
+            onBackHome={() => {
+              setPendingQrToken(null);
+              if (typeof window !== 'undefined') {
+                window.history.replaceState({}, '', window.location.pathname);
+              }
+            }}
+            authError={authError}
+          />
+          <OfflineIndicator />
+        </>
+      );
+    }
+    return (
+      <>
+        <LandingView
+          onSignIn={handleSignIn}
+          authError={authError}
+          entryPlan={entryPlan}
+          prefilledLicenseCode={pendingLicenseCode}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
+  const totalQuota = profile.aiMonthlyLimit + profile.aiBonusCredits;
+  const remainingQuota = Math.max(0, totalQuota - profile.aiUsedCount);
+  const isLicenseLocked = Boolean(
+    systemConfig.requireLicenseToUse &&
+      profile.licenseStatus !== 'lifetime' &&
+      !profile.trialUnlocked &&
+      !isAdmin
+  );
+
+  const navGroups: Array<{
+    title: string;
+    items: Array<{ id: AppSection; label: string; icon: React.ElementType }>;
+  }> = [
+    {
+      title: 'Principal',
+      items: [{ id: 'inicio', label: 'Inicio', icon: Home }],
+    },
+    {
+      title: 'Generadores IA',
+      items: [
+        { id: 'clase', label: 'Crear Clases', icon: BookOpen },
+        { id: 'taller', label: 'Crear Talleres', icon: FileSpreadsheet },
+        { id: 'evaluacion', label: 'Evaluaciones', icon: GraduationCap },
+        { id: 'presentacion', label: 'Presentaciones', icon: Presentation },
+        { id: 'guia', label: 'Guías de Aprendizaje', icon: FileText },
+        { id: 'calificador', label: 'Calificador IA (QR)', icon: QrCode },
+        { id: 'asistente', label: 'Asistente Educativo IA', icon: MessageSquare },
+      ],
+    },
+    {
+      title: 'Mi Espacio',
+      items: [
+        { id: 'biblioteca', label: 'Mi Biblioteca', icon: FolderOpen },
+        { id: 'perfil', label: 'Mi Perfil', icon: UserIcon },
+        { id: 'soporte', label: 'Contacto y Soporte', icon: Headphones },
+      ],
+    },
+  ];
+
+  if (isAdmin) {
+    navGroups.push({
+      title: 'Administración',
+      items: [{ id: 'admin', label: 'Panel Administrativo', icon: Shield }],
+    });
+  }
+
+  const renderSidebarNav = () => (
+    <div className="flex flex-col h-full">
+      <div className="px-5 h-16 flex items-center justify-between border-b border-white/10 shrink-0">
+        <button
+          type="button"
+          onClick={() => navigateTo('inicio')}
+          className="cursor-pointer"
+        >
+          <AulaListaLogo variant="light" size="sm" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setMobileMenuOpen(false)}
+          className="lg:hidden p-1.5 rounded-lg text-blue-200 hover:bg-white/10 cursor-pointer"
+          aria-label="Cerrar menú"
+        >
+          <X className="w-5 h-5" />
+        </button>
+      </div>
+
+      <nav className="flex-1 overflow-y-auto px-3.5 py-4 space-y-5">
+        {navGroups.map((group) => (
+          <div key={group.title}>
+            <p className="px-3 mb-1.5 text-[11px] font-medium text-blue-300/75">
+              {group.title}
+            </p>
+            <div className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                const active = section === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigateTo(item.id)}
+                    className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
+                      active
+                        ? 'bg-[#1D63FF] text-white'
+                        : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </nav>
+
+      {/* Sidebar Footer: Quota + PWA Install */}
+      <div className="p-4 border-t border-white/10 space-y-3 shrink-0">
+        <div className="px-3 py-2.5 rounded-xl bg-white/5 border border-white/10">
+          <div className="flex items-center justify-between text-xs">
+            <span className="text-blue-200">Generaciones IA</span>
+            <span className="font-mono tabular-nums font-semibold text-[#06B6D4]">
+              {remainingQuota} / {totalQuota}
+            </span>
+          </div>
+          <p className="text-[11px] text-blue-200/75 mt-1 truncate">
+            {profile.licenseStatus === 'lifetime'
+              ? 'Licencia Vitalicia Personal'
+              : isLicenseLocked
+              ? 'Requiere código personal'
+              : 'Plan de prueba'}
+          </p>
+          {profile.email && (
+            <p className="text-[10px] text-blue-300/60 mt-0.5 truncate" title={profile.email}>
+              {profile.email}
+            </p>
+          )}
+        </div>
+        <PWAInstallButton variant="sidebar" fullWidth />
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#F7F9FC] text-[#0F172A] flex">
+      {/* Desktop Fixed Sidebar */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-[#0B1F3A] text-white z-30 border-r border-white/10">
+        {renderSidebarNav()}
+      </aside>
+
+      {/* Mobile Drawer Overlay */}
+      {mobileMenuOpen && (
+        <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-[#061325]/60 backdrop-blur-xs"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative w-72 max-w-[85vw] bg-[#0B1F3A] text-white h-full z-10 shadow-2xl">
+            {renderSidebarNav()}
+          </aside>
+        </div>
+      )}
+
+      {/* Main Content Shell */}
+      <div className="flex-1 flex flex-col lg:pl-64 min-w-0">
+        {/* Top Workspace Header */}
+        <header className="sticky top-0 z-20 h-14 lg:h-16 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              onClick={() => setMobileMenuOpen(true)}
+              className="lg:hidden p-2 -ml-1 rounded-xl text-[#0B1F3A] hover:bg-slate-100 cursor-pointer"
+              aria-label="Abrir menú de navegación"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <div className="lg:hidden">
+              <AulaListaLogo variant="dark" size="sm" />
+            </div>
+            <div className="hidden lg:flex items-center gap-2 text-sm min-w-0">
+              <span className="text-slate-400">AULALISTA IA</span>
+              <span className="text-slate-300">/</span>
+              <span className="font-semibold text-[#0B1F3A] truncate">
+                {SECTION_LABELS[section]}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => navigateTo('admin')}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                  section === 'admin'
+                    ? 'bg-[#0B1F3A] text-[#F2D27A]'
+                    : 'bg-[#0B1F3A]/10 text-[#0B1F3A] hover:bg-[#0B1F3A] hover:text-white'
+                }`}
+              >
+                <Shield className="w-3.5 h-3.5 text-[#C89B3C]" />
+                <span>Admin</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => navigateTo('perfil')}
+              className="inline-flex items-center gap-2.5 px-2.5 sm:px-3 py-1.5 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer"
+            >
+              <span className="w-7 h-7 rounded-lg bg-[#0B1F3A] text-white text-xs font-bold flex items-center justify-center shrink-0">
+                {(profile.displayName || 'D').charAt(0).toUpperCase()}
+              </span>
+              <span className="hidden sm:inline text-xs font-semibold text-[#0B1F3A] max-w-[140px] truncate">
+                {profile.displayName}
+              </span>
+            </button>
+          </div>
+        </header>
+
+        {/* Active Section Viewport */}
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-24 lg:pb-12">
+          {trialBannerMessage && (
+            <div className="mb-6 p-4 rounded-2xl bg-cyan-50 border border-cyan-200 text-xs sm:text-sm text-[#0B1F3A] flex items-center justify-between gap-3">
+              <span>{trialBannerMessage}</span>
+              <button
+                type="button"
+                onClick={() => setTrialBannerMessage(null)}
+                className="p-1 rounded-lg text-slate-500 hover:text-[#0B1F3A] cursor-pointer"
+                aria-label="Cerrar aviso"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+
+          {section === 'inicio' && (
+            <DashboardHome
+              profile={profile}
+              systemConfig={systemConfig}
+              serverTime={serverTime}
+              isAdmin={isAdmin}
+              materials={materials}
+              onNavigate={navigateTo}
+              onOpenMaterial={handleOpenMaterial}
+            />
+          )}
+
+          {(section === 'clase' ||
+            section === 'taller' ||
+            section === 'evaluacion' ||
+            section === 'presentacion' ||
+            section === 'guia') &&
+            (isLicenseLocked ? (
+              <LicenseRequiredGate
+                profile={profile}
+                systemConfig={systemConfig}
+                initialCode={pendingLicenseCode}
+                onActivated={async () => {
+                  setPendingLicenseCode(null);
+                  await refreshProfileAndConfig(user);
+                }}
+              />
+            ) : (
+              <ModuleGenerator
+                key={section}
+                moduleType={section}
+                profile={profile}
+                serverTime={serverTime}
+                onProfileRefresh={() => refreshProfileAndConfig(user)}
+                onMaterialSaved={handleMaterialSaved}
+                onNavigate={navigateTo}
+                onOpenCalificador={handleOpenCalificador}
+              />
+            ))}
+
+          {section === 'calificador' &&
+            (isLicenseLocked ? (
+              <LicenseRequiredGate
+                profile={profile}
+                systemConfig={systemConfig}
+                initialCode={pendingLicenseCode}
+                onActivated={async () => {
+                  setPendingLicenseCode(null);
+                  await refreshProfileAndConfig(user);
+                }}
+              />
+            ) : (
+              <CalificadorView
+                profile={profile}
+                materials={materials}
+                gradingSession={gradingSession}
+                onSessionChange={setGradingSession}
+                initialQrToken={pendingQrToken}
+                onClearInitialQrToken={() => setPendingQrToken(null)}
+                onProfileRefresh={() => refreshProfileAndConfig(user)}
+                onNavigate={navigateTo}
+              />
+            ))}
+
+          {section === 'asistente' &&
+            (isLicenseLocked ? (
+              <LicenseRequiredGate
+                profile={profile}
+                systemConfig={systemConfig}
+                initialCode={pendingLicenseCode}
+                onActivated={async () => {
+                  setPendingLicenseCode(null);
+                  await refreshProfileAndConfig(user);
+                }}
+              />
+            ) : (
+              <AssistantView
+                profile={profile}
+                serverTime={serverTime}
+                onProfileRefresh={() => refreshProfileAndConfig(user)}
+              />
+            ))}
+
+          {section === 'biblioteca' && (
+            <LibraryView
+              profile={profile}
+              materials={materials}
+              loading={loadingMaterials}
+              initialSelected={selectedLibraryMaterial}
+              onRefresh={() => refreshMaterials(user.uid)}
+              onNavigate={navigateTo}
+              onOpenCalificador={handleOpenCalificador}
+            />
+          )}
+
+          {section === 'perfil' && (
+            <ProfileView
+              profile={profile}
+              systemConfig={systemConfig}
+              serverTime={serverTime}
+              materialsCount={materials.length}
+              onProfileRefresh={() => refreshProfileAndConfig(user)}
+              onSignOut={handleSignOut}
+            />
+          )}
+
+          {section === 'soporte' && (
+            <SupportView profile={profile} systemConfig={systemConfig} />
+          )}
+
+          {section === 'admin' && isAdmin && (
+            <AdminPanelView
+              currentAdmin={profile}
+              systemConfig={systemConfig}
+              serverTime={serverTime}
+              adminSession={adminSession}
+              onAdminSessionChange={setAdminSession}
+              onConfigUpdated={() => refreshProfileAndConfig(user)}
+            />
+          )}
+        </main>
+
+        {/* Mobile Bottom Thumb Navigation (Compact <= 56px, respects 15% mobile sticky cap) */}
+        <nav
+          aria-label="Navegación móvil"
+          className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 bg-white border-t border-slate-200 grid grid-cols-5"
+        >
+          {(
+            [
+              { id: 'inicio', label: 'Inicio', icon: Home },
+              { id: 'clase', label: 'Clases', icon: BookOpen },
+              { id: 'asistente', label: 'Asistente', icon: MessageSquare },
+              { id: 'biblioteca', label: 'Biblioteca', icon: FolderOpen },
+            ] as const
+          ).map((item) => {
+            const Icon = item.icon;
+            const active = section === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigateTo(item.id)}
+                className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
+                  active ? 'text-[#1D63FF]' : 'text-slate-500'
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen(true)}
+            className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-slate-500 cursor-pointer"
+          >
+            <Menu className="w-4 h-4" />
+            <span>Más</span>
+          </button>
+        </nav>
+      </div>
+
+      {/* Single Active Device Conflict Overlay (Anti-Account Sharing) */}
+      {deviceConflictLabel && (
+        <div className="fixed inset-0 z-50 bg-[#061325]/80 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full overflow-hidden shadow-2xl">
+            <div className="bg-[#0B1F3A] text-white px-6 py-5 border-b-2 border-[#C89B3C]">
+              <div className="flex items-center gap-2 text-[#DFB75B] text-xs font-semibold mb-1">
+                <Smartphone className="w-4 h-4" />
+                <span>Protección de licencia personal (1 dispositivo)</span>
+              </div>
+              <h2 className="font-display text-lg font-bold">
+                Sesión abierta en otro dispositivo
+              </h2>
+            </div>
+            <div className="p-6 space-y-4">
+              <p className="text-sm text-slate-600 leading-relaxed">
+                Tu cuenta personal de AULALISTA IA se abrió recientemente desde{' '}
+                <strong className="text-[#0B1F3A]">{deviceConflictLabel}</strong>. Cada licencia es personal e intransferible y solo puede permanecer activa en un dispositivo a la vez.
+              </p>
+              <div className="flex flex-col gap-2.5 pt-1">
+                <button
+                  type="button"
+                  disabled={reclaimingDevice}
+                  onClick={() => void handleReclaimDevice()}
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#1D63FF] text-white text-sm font-semibold hover:bg-[#154ED6] disabled:opacity-50 cursor-pointer"
+                >
+                  {reclaimingDevice
+                    ? 'Activando este dispositivo...'
+                    : 'Usar AULALISTA IA en este dispositivo'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleSignOut()}
+                  className="w-full inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-slate-50 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Cerrar sesión aquí</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <OfflineIndicator />
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <AulaListaWorkspace />
+    </ErrorBoundary>
+  );
+}

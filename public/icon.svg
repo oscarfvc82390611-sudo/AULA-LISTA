@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0B1F3A" />
+      <stop offset="100%" stop-color="#102C52" />
+    </linearGradient>
+    <linearGradient id="electricGrad" x1="120" y1="120" x2="392" y2="392" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1D63FF" />
+      <stop offset="100%" stop-color="#06B6D4" />
+    </linearGradient>
+    <linearGradient id="goldGrad" x1="210" y1="90" x2="302" y2="210" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F2D27A" />
+      <stop offset="100%" stop-color="#C89B3C" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bgGrad)" />
+  <rect x="20" y="20" width="472" height="472" rx="96" stroke="#1D63FF" stroke-opacity="0.28" stroke-width="4" />
+  <!-- Open Book Base -->
+  <path d="M96 220C148 202 208 210 256 242C304 210 364 202 416 220V370C364 352 304 360 256 392C208 360 148 352 96 370V220Z" fill="#FFFFFF" fill-opacity="0.96" />
+  <path d="M256 242V392" stroke="#0B1F3A" stroke-width="8" stroke-linecap="round" />
+  <path d="M130 254C168 244 206 250 236 268" stroke="#1D63FF" stroke-width="7" stroke-linecap="round" stroke-opacity="0.45" />
+  <path d="M130 292C168 282 206 288 236 306" stroke="#06B6D4" stroke-width="7" stroke-linecap="round" stroke-opacity="0.55" />
+  <path d="M382 254C344 244 306 250 276 268" stroke="#1D63FF" stroke-width="7" stroke-linecap="round" stroke-opacity="0.45" />
+  <path d="M382 292C344 282 306 288 276 306" stroke="#06B6D4" stroke-width="7" stroke-linecap="round" stroke-opacity="0.55" />
+  <!-- AI Constellation Neural Arch Rising from Open Book -->
+  <path d="M174 176L256 122L338 176" stroke="url(#electricGrad)" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" />
+  <path d="M256 122V226" stroke="url(#goldGrad)" stroke-width="8" stroke-linecap="round" />
+  <path d="M174 176L256 218L338 176" stroke="#06B6D4" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" stroke-opacity="0.85" />
+  <!-- Nodes -->
+  <circle cx="174" cy="176" r="18" fill="#1D63FF" stroke="#FFFFFF" stroke-width="6" />
+  <circle cx="338" cy="176" r="18" fill="#06B6D4" stroke="#FFFFFF" stroke-width="6" />
+  <circle cx="256" cy="122" r="22" fill="url(#goldGrad)" stroke="#FFFFFF" stroke-width="6" />
+</svg>

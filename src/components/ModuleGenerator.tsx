@@ -1,0 +1,568 @@
+import React, { useState } from 'react';
+import { AlertCircle, CheckCircle2, KeyRound, Loader2, Minus, Plus, Sparkles } from 'lucide-react';
+import {
+  DEFAULT_SUBJECTS,
+  DIFFICULTY_LEVELS,
+  DURATION_PRESETS,
+  EDUCATION_LEVELS,
+  getNextRenewalDateLabel,
+  MODULE_METADATA,
+} from '../constants/education';
+import { generateEducationalMaterial } from '../services/aiService';
+import {
+  checkAndRenewMonthlyQuota,
+  fetchAuthoritativeServerTime,
+  incrementUserUsageAndLog,
+  saveMaterialToLibrary,
+  updateMaterialInLibrary,
+  updateUserPreferences,
+} from '../services/firestoreService';
+import type {
+  ActivityConfig,
+  AppSection,
+  DifficultyLevel,
+  EducationalMaterial,
+  MaterialContent,
+  ModuleType,
+  ServerTimeInfo,
+  UserProfile,
+} from '../types';
+import { MaterialViewer } from './MaterialViewer';
+
+interface ModuleGeneratorProps {
+  moduleType: ModuleType;
+  profile: UserProfile;
+  serverTime?: ServerTimeInfo | null;
+  onProfileRefresh: () => Promise<void>;
+  onMaterialSaved: (material: EducationalMaterial) => void;
+  onNavigate: (section: AppSection) => void;
+  onOpenCalificador?: (qrToken?: string) => void;
+}
+
+export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
+  moduleType,
+  profile,
+  serverTime,
+  onProfileRefresh,
+  onMaterialSaved,
+  onNavigate,
+  onOpenCalificador,
+}) => {
+  const allSubjects = Array.from(new Set([...DEFAULT_SUBJECTS, ...(profile.customSubjects || [])]));
+  const [config, setConfig] = useState<ActivityConfig>({
+    subject: allSubjects[0] || 'Matemáticas',
+    topic: '',
+    level: profile.defaultLevel || 'Secundaria',
+    studentAge: '13 - 15 años',
+    studentCount: 30,
+    duration: '60 minutos',
+    difficulty: 'Intermedia',
+    learningObjective: '',
+    extraInstructions: '',
+  });
+
+  const [studentCountText, setStudentCountText] = useState('30');
+  const [showAddSubject, setShowAddSubject] = useState(false);
+  const [newSubjectInput, setNewSubjectInput] = useState('');
+  const [addingSubject, setAddingSubject] = useState(false);
+
+  const applyStudentCount = (rawValue: number) => {
+    const clamped = Math.max(1, Math.min(500, Math.round(rawValue)));
+    setConfig((prev) => ({ ...prev, studentCount: clamped }));
+    setStudentCountText(String(clamped));
+  };
+
+  const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [generatedContent, setGeneratedContent] = useState<MaterialContent | null>(null);
+  const [savedMaterial, setSavedMaterial] = useState<EducationalMaterial | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveNotice, setSaveNotice] = useState<string | null>(null);
+
+  const meta = MODULE_METADATA[moduleType];
+  const totalQuota = profile.aiMonthlyLimit + profile.aiBonusCredits;
+  const remainingQuota = Math.max(0, totalQuota - profile.aiUsedCount);
+  const isRevoked = profile.licenseStatus === 'revoked';
+
+  const handleAddCustomSubject = async () => {
+    const clean = newSubjectInput.trim().slice(0, 60);
+    if (!clean) return;
+    setAddingSubject(true);
+    try {
+      const updated = Array.from(new Set([...(profile.customSubjects || []), clean])).slice(0, 30);
+      await updateUserPreferences(profile.uid, {
+        displayName: profile.displayName,
+        institution: profile.institution,
+        defaultLevel: profile.defaultLevel,
+        customSubjects: updated,
+      });
+      await onProfileRefresh();
+      setConfig((prev) => ({ ...prev, subject: clean }));
+      setNewSubjectInput('');
+      setShowAddSubject(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo guardar la asignatura.');
+    } finally {
+      setAddingSubject(false);
+    }
+  };
+
+  const handleGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setSaveNotice(null);
+
+    if (isRevoked) {
+      setError('Tu licencia se encuentra suspendida. Contacta a soporte comercial al 310 570 5568.');
+      return;
+    }
+
+    let activeProfile = profile;
+    const nextRenewalLabel =
+      serverTime?.nextRenewalLabel || getNextRenewalDateLabel(serverTime?.currentCycleKey || profile.usageCycleKey);
+
+    if (remainingQuota <= 0 && profile.licenseStatus === 'lifetime') {
+      const freshTime = await fetchAuthoritativeServerTime(true);
+      if (profile.usageCycleKey !== freshTime.currentCycleKey) {
+        activeProfile = await checkAndRenewMonthlyQuota(profile, freshTime.currentCycleKey);
+        await onProfileRefresh();
+      }
+    }
+
+    const activeTotal = activeProfile.aiMonthlyLimit + activeProfile.aiBonusCredits;
+    const activeRemaining = Math.max(0, activeTotal - activeProfile.aiUsedCount);
+
+    if (activeRemaining <= 0) {
+      setError(
+        activeProfile.licenseStatus === 'lifetime'
+          ? `Has utilizado tus ${activeTotal} créditos de este mes. Tu cupo de ${activeProfile.aiMonthlyLimit} créditos se renovará automáticamente el ${nextRenewalLabel} sin pagos adicionales.`
+          : 'Has agotado tus generaciones de prueba gratuita. Activa una Licencia Vitalicia Personal desde Mi Perfil o Contacto y Soporte.'
+      );
+      return;
+    }
+
+    if (!config.topic.trim()) {
+      setError('Escribe el tema que deseas enseñar para generar el recurso.');
+      return;
+    }
+
+    const parsedCount = parseInt(studentCountText, 10);
+    const finalCount = Number.isNaN(parsedCount)
+      ? config.studentCount
+      : Math.max(1, Math.min(500, parsedCount));
+    const effectiveConfig: ActivityConfig = { ...config, studentCount: finalCount };
+    setConfig(effectiveConfig);
+    setStudentCountText(String(finalCount));
+
+    setGenerating(true);
+    setSavedMaterial(null);
+    try {
+      const content = await generateEducationalMaterial(moduleType, effectiveConfig);
+      setGeneratedContent(content);
+
+      // Record usage + auto-save directly into the teacher's private library
+      await incrementUserUsageAndLog(activeProfile, moduleType, effectiveConfig.subject, effectiveConfig.level);
+      const saved = await saveMaterialToLibrary(activeProfile.uid, moduleType, effectiveConfig, content);
+      setSavedMaterial(saved);
+      onMaterialSaved(saved);
+      setSaveNotice('Material generado y guardado automáticamente en Mi Biblioteca.');
+      await onProfileRefresh();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Ocurrió un error al generar el material educativo.'
+      );
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleSaveEdited = async (updatedTitle: string, updatedContent: MaterialContent) => {
+    setSaving(true);
+    setSaveNotice(null);
+    try {
+      if (savedMaterial) {
+        await updateMaterialInLibrary(savedMaterial.id, {
+          title: updatedTitle,
+          subject: config.subject,
+          topic: config.topic,
+          level: config.level,
+          studentAge: config.studentAge,
+          studentCount: config.studentCount,
+          duration: config.duration,
+          difficulty: config.difficulty,
+          learningObjective: config.learningObjective,
+          extraInstructions: config.extraInstructions,
+          content: updatedContent,
+          favorite: savedMaterial.favorite,
+        });
+        const updatedRecord: EducationalMaterial = {
+          ...savedMaterial,
+          title: updatedTitle,
+          content: updatedContent,
+        };
+        setSavedMaterial(updatedRecord);
+        setGeneratedContent(updatedContent);
+        onMaterialSaved(updatedRecord);
+        setSaveNotice('Cambios actualizados en Mi Biblioteca.');
+      } else {
+        const created = await saveMaterialToLibrary(profile.uid, moduleType, config, updatedContent);
+        setSavedMaterial(created);
+        setGeneratedContent(updatedContent);
+        onMaterialSaved(created);
+        setSaveNotice('Material guardado en Mi Biblioteca.');
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No fue posible guardar los cambios.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-8">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200">
+        <div>
+          <p className="text-xs font-semibold text-[#0891B2] mb-1">Generador pedagógico con IA</p>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0B1F3A]">{meta.label}</h1>
+          <p className="text-sm text-slate-600 mt-1 max-w-2xl">{meta.description}</p>
+        </div>
+        <div className="text-left sm:text-right shrink-0">
+          <p className="text-xs text-slate-500">Generaciones disponibles</p>
+          <p className="font-mono tabular-nums text-lg font-bold text-[#0B1F3A]">
+            {remainingQuota} <span className="text-xs font-normal text-slate-500">/ {totalQuota}</span>
+          </p>
+        </div>
+      </div>
+
+      {/* Quota Warning if low */}
+      {remainingQuota === 0 && (
+        <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <KeyRound className="w-5 h-5 text-amber-700 mt-0.5 shrink-0" />
+            <div>
+              <p className="text-sm font-semibold text-amber-900">
+                Alcanzaste tu límite de generaciones IA
+              </p>
+              <p className="text-xs text-amber-800 mt-0.5">
+                Activa tu código de Licencia Vitalicia o un paquete adicional de generaciones para continuar creando.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('perfil')}
+            className="px-4 py-2 rounded-xl bg-[#0B1F3A] text-white text-xs font-semibold hover:bg-[#112C52] whitespace-nowrap cursor-pointer"
+          >
+            Activar código ahora
+          </button>
+        </div>
+      )}
+
+      {/* Configuration Form */}
+      <form
+        onSubmit={handleGenerate}
+        className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6"
+      >
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+          {/* Subject */}
+          <div>
+            <div className="flex items-center justify-between mb-1.5">
+              <label htmlFor="subject-select" className="text-xs font-semibold text-[#0B1F3A]">
+                Asignatura
+              </label>
+              <button
+                type="button"
+                onClick={() => setShowAddSubject((v) => !v)}
+                className="inline-flex items-center gap-1 text-xs font-medium text-[#1D63FF] hover:underline cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>Nueva materia</span>
+              </button>
+            </div>
+            <select
+              id="subject-select"
+              value={config.subject}
+              onChange={(e) => setConfig((prev) => ({ ...prev, subject: e.target.value }))}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+            >
+              {allSubjects.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+            {showAddSubject && (
+              <div className="mt-2 flex items-center gap-2">
+                <input
+                  type="text"
+                  value={newSubjectInput}
+                  onChange={(e) => setNewSubjectInput(e.target.value)}
+                  placeholder="Ej: Robótica, Música, Derecho..."
+                  maxLength={60}
+                  className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+                />
+                <button
+                  type="button"
+                  disabled={addingSubject || !newSubjectInput.trim()}
+                  onClick={handleAddCustomSubject}
+                  className="px-3 py-2 rounded-xl bg-[#0B1F3A] text-white text-xs font-medium hover:bg-[#112C52] disabled:opacity-50 cursor-pointer"
+                >
+                  {addingSubject ? '...' : 'Agregar'}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* Topic */}
+          <div className="md:col-span-1 lg:col-span-2">
+            <label htmlFor="topic-input" className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+              Tema específico *
+            </label>
+            <input
+              id="topic-input"
+              type="text"
+              required
+              maxLength={200}
+              value={config.topic}
+              onChange={(e) => setConfig((prev) => ({ ...prev, topic: e.target.value }))}
+              placeholder="Ej: Ecuaciones lineales, La célula eucariota, Comprensión lectora crítica, Contabilidad básica..."
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+            />
+          </div>
+
+          {/* Education Level */}
+          <div>
+            <label htmlFor="level-select" className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+              Nivel educativo
+            </label>
+            <select
+              id="level-select"
+              value={config.level}
+              onChange={(e) => setConfig((prev) => ({ ...prev, level: e.target.value }))}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+            >
+              {EDUCATION_LEVELS.map((lvl) => (
+                <option key={lvl} value={lvl}>
+                  {lvl}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Student Age */}
+          <div>
+            <label htmlFor="age-input" className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+              Edad de estudiantes
+            </label>
+            <input
+              id="age-input"
+              type="text"
+              maxLength={40}
+              value={config.studentAge}
+              onChange={(e) => setConfig((prev) => ({ ...prev, studentAge: e.target.value }))}
+              placeholder="Ej: 10 - 12 años / Adultos"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+            />
+          </div>
+
+          {/* Student Count (1 to 500, mobile-friendly stepper + presets) */}
+          <div>
+            <label htmlFor="count-input" className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+              Cantidad de estudiantes (1 a 500)
+            </label>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => applyStudentCount(config.studentCount - 1)}
+                disabled={config.studentCount <= 1}
+                className="w-10 h-10 rounded-xl bg-[#F7F9FC] border border-slate-300 flex items-center justify-center text-[#0B1F3A] hover:bg-slate-100 disabled:opacity-40 shrink-0 cursor-pointer"
+                aria-label="Disminuir cantidad de estudiantes"
+              >
+                <Minus className="w-4 h-4" />
+              </button>
+              <input
+                id="count-input"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                value={studentCountText}
+                onChange={(e) => {
+                  const digitsOnly = e.target.value.replace(/[^0-9]/g, '').slice(0, 3);
+                  setStudentCountText(digitsOnly);
+                  const n = parseInt(digitsOnly, 10);
+                  if (!Number.isNaN(n) && n >= 1) {
+                    setConfig((prev) => ({
+                      ...prev,
+                      studentCount: Math.min(500, n),
+                    }));
+                  }
+                }}
+                onBlur={() => {
+                  const n = parseInt(studentCountText, 10);
+                  applyStudentCount(Number.isNaN(n) || n < 1 ? 1 : n);
+                }}
+                className="w-full px-3 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm text-center font-mono tabular-nums text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+              />
+              <button
+                type="button"
+                onClick={() => applyStudentCount(config.studentCount + 1)}
+                disabled={config.studentCount >= 500}
+                className="w-10 h-10 rounded-xl bg-[#F7F9FC] border border-slate-300 flex items-center justify-center text-[#0B1F3A] hover:bg-slate-100 disabled:opacity-40 shrink-0 cursor-pointer"
+                aria-label="Aumentar cantidad de estudiantes"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="mt-1.5 flex items-center gap-1 flex-wrap">
+              {[1, 5, 10, 20, 30, 40].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => applyStudentCount(preset)}
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-mono tabular-nums font-medium border transition-colors cursor-pointer ${
+                    config.studentCount === preset
+                      ? 'bg-[#0B1F3A] text-white border-[#0B1F3A]'
+                      : 'bg-white text-slate-600 border-slate-200 hover:border-[#1D63FF] hover:text-[#1D63FF]'
+                  }`}
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Duration */}
+          <div>
+            <label htmlFor="duration-select" className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+              Duración estimada
+            </label>
+            <select
+              id="duration-select"
+              value={config.duration}
+              onChange={(e) => setConfig((prev) => ({ ...prev, duration: e.target.value }))}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+            >
+              {DURATION_PRESETS.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Difficulty */}
+          <div className="md:col-span-2">
+            <span className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">Dificultad</span>
+            <div className="grid grid-cols-3 gap-2 p-1 bg-[#F7F9FC] border border-slate-200 rounded-xl">
+              {DIFFICULTY_LEVELS.map((diff: DifficultyLevel) => (
+                <button
+                  key={diff}
+                  type="button"
+                  onClick={() => setConfig((prev) => ({ ...prev, difficulty: diff }))}
+                  className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    config.difficulty === diff
+                      ? 'bg-[#0B1F3A] text-white'
+                      : 'text-slate-600 hover:text-[#0B1F3A]'
+                  }`}
+                >
+                  {diff}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Learning Objective & Extra Instructions */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+          <div>
+            <label htmlFor="objective-input" className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+              Objetivo de aprendizaje
+            </label>
+            <textarea
+              id="objective-input"
+              rows={2}
+              maxLength={600}
+              value={config.learningObjective}
+              onChange={(e) => setConfig((prev) => ({ ...prev, learningObjective: e.target.value }))}
+              placeholder="Ej: Al finalizar, el estudiante resolverá problemas cotidianos aplicando los conceptos clave."
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="extra-input" className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+              Instrucciones adicionales (opcional)
+            </label>
+            <textarea
+              id="extra-input"
+              rows={2}
+              maxLength={1000}
+              value={config.extraInstructions}
+              onChange={(e) => setConfig((prev) => ({ ...prev, extraInstructions: e.target.value }))}
+              placeholder="Ej: Incluir ejemplos del contexto colombiano, trabajo en parejas o enfoque inclusivo."
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+            />
+          </div>
+        </div>
+
+        {error && (
+          <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex items-start gap-2.5">
+            <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {saveNotice && (
+          <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-800 flex items-center gap-2.5">
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+            <span>{saveNotice}</span>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-200">
+          <p className="text-xs text-slate-500">
+            Al generarse, el material se guarda automáticamente en tu biblioteca privada y podrás exportarlo a Word o PDF.
+          </p>
+          <button
+            type="submit"
+            disabled={generating || remainingQuota <= 0 || isRevoked}
+            className="inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl bg-[#1D63FF] text-white text-sm font-semibold hover:bg-[#154ED6] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+          >
+            {generating ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Diseñando material con Gemini IA...</span>
+              </>
+            ) : (
+              <>
+                <Sparkles className="w-4 h-4" />
+                <span>{meta.actionLabel}</span>
+              </>
+            )}
+          </button>
+        </div>
+      </form>
+
+      {/* Generated Material Preview */}
+      {generatedContent && (
+        <MaterialViewer
+          moduleType={moduleType}
+          config={config}
+          content={generatedContent}
+          teacherName={profile.displayName}
+          institution={profile.institution}
+          materialId={savedMaterial?.id}
+          ownerId={profile.uid}
+          isSaved={Boolean(savedMaterial)}
+          isFavorite={savedMaterial?.favorite ?? false}
+          saving={saving}
+          onSave={handleSaveEdited}
+          onOpenCalificador={onOpenCalificador}
+        />
+      )}
+    </div>
+  );
+};

@@ -1,0 +1,392 @@
+import type { Timestamp } from 'firebase/firestore';
+
+export type ModuleType = 'clase' | 'taller' | 'evaluacion' | 'presentacion' | 'guia';
+
+export type DifficultyLevel = 'Básica' | 'Intermedia' | 'Avanzada';
+
+export type LicenseStatus = 'trial' | 'lifetime' | 'revoked';
+
+export type LicenseType = 'lifetime' | 'pack';
+
+export type PaymentMethod =
+  | 'Nequi'
+  | 'Daviplata'
+  | 'Bancolombia'
+  | 'Efectivo'
+  | 'Transferencia'
+  | 'Otro';
+
+export type SalePaymentStatus = 'paid' | 'pending' | 'refunded';
+
+export type AppSection =
+  | 'inicio'
+  | 'clase'
+  | 'taller'
+  | 'evaluacion'
+  | 'presentacion'
+  | 'guia'
+  | 'calificador'
+  | 'asistente'
+  | 'biblioteca'
+  | 'perfil'
+  | 'soporte'
+  | 'admin';
+
+export interface ActivityConfig {
+  subject: string;
+  topic: string;
+  level: string;
+  studentAge: string;
+  studentCount: number;
+  duration: string;
+  difficulty: DifficultyLevel;
+  learningObjective: string;
+  extraInstructions: string;
+}
+
+export interface DiagramNode {
+  label: string;
+  detail: string;
+}
+
+export interface EducationalDiagram {
+  title: string;
+  subtitle: string;
+  nodes: DiagramNode[];
+}
+
+export interface ClassContent {
+  title: string;
+  summary: string;
+  estimatedDuration: string;
+  objectives: string[];
+  introduction: string;
+  explanations: {
+    heading: string;
+    explanation: string;
+    keyPoints: string[];
+  }[];
+  examples: {
+    title: string;
+    scenario: string;
+    walkthrough: string;
+  }[];
+  activities: {
+    name: string;
+    duration: string;
+    modality: string;
+    instructions: string;
+  }[];
+  materialsNeeded: string[];
+  conclusion: string;
+  diagram: EducationalDiagram;
+}
+
+export interface WorkshopContent {
+  title: string;
+  introduction: string;
+  generalInstructions: string[];
+  estimatedDuration: string;
+  exercises: {
+    number: number;
+    category: string;
+    prompt: string;
+    responseLines: number;
+    points: number;
+  }[];
+  rubric: {
+    criterion: string;
+    excellent: string;
+    good: string;
+    needsWork: string;
+  }[];
+  answerKey: {
+    exerciseNumber: number;
+    solution: string;
+    teacherTip: string;
+  }[];
+  diagram: EducationalDiagram;
+}
+
+export interface EvaluationContent {
+  title: string;
+  instructions: string;
+  totalPoints: number;
+  estimatedDuration: string;
+  multipleChoice: {
+    number: number;
+    question: string;
+    options: string[];
+    correctOption: string;
+    explanation: string;
+    points: number;
+  }[];
+  trueFalse: {
+    number: number;
+    statement: string;
+    answer: boolean;
+    justification: string;
+    points: number;
+  }[];
+  openQuestions: {
+    number: number;
+    question: string;
+    expectedAnswer: string;
+    gradingCriteria: string;
+    responseLines: number;
+    points: number;
+  }[];
+  diagram: EducationalDiagram;
+}
+
+export interface PresentationContent {
+  title: string;
+  subtitle: string;
+  estimatedDuration: string;
+  slides: {
+    slideNumber: number;
+    title: string;
+    layout: 'portada' | 'objetivos' | 'contenido' | 'ejemplo' | 'actividad' | 'cierre';
+    bullets: string[];
+    visualSuggestion: string;
+    speakerNotes: string;
+  }[];
+  diagram: EducationalDiagram;
+}
+
+export interface LearningGuideContent {
+  title: string;
+  subtitle: string;
+  estimatedDuration: string;
+  introduction: string;
+  learningGoals: string[];
+  conceptualSections: {
+    title: string;
+    body: string;
+    summaryTable?: {
+      headers: string[];
+      rows: string[][];
+    };
+  }[];
+  guidedPractice: {
+    number: number;
+    prompt: string;
+    responseLines: number;
+  }[];
+  selfAssessment: string[];
+  recommendedResources: string[];
+  diagram: EducationalDiagram;
+}
+
+export type MaterialContent =
+  | ClassContent
+  | WorkshopContent
+  | EvaluationContent
+  | PresentationContent
+  | LearningGuideContent;
+
+export interface EducationalMaterial {
+  id: string;
+  ownerId: string;
+  type: ModuleType;
+  title: string;
+  subject: string;
+  topic: string;
+  level: string;
+  studentAge: string;
+  studentCount: number;
+  duration: string;
+  difficulty: DifficultyLevel;
+  learningObjective: string;
+  extraInstructions: string;
+  content: MaterialContent;
+  favorite: boolean;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName: string;
+  institution: string;
+  defaultLevel: string;
+  customSubjects: string[];
+  role: 'teacher' | 'admin';
+  licenseStatus: LicenseStatus;
+  licenseCode: string;
+  lastPackCode: string;
+  aiMonthlyLimit: number;
+  aiBonusCredits: number;
+  aiUsedCount: number;
+  usageCycleKey?: string;
+  activeDeviceId?: string;
+  activeDeviceLabel?: string;
+  deviceSwitchCount?: number;
+  trialUnlocked?: boolean;
+  trialTokenUsed?: string;
+  licenseActivatedAt?: Timestamp | null;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface ServerTimeInfo {
+  serverNowMs: number;
+  serverNowIso: string;
+  currentCycleKey: string;
+  nextRenewalIso: string;
+  nextRenewalLabel: string;
+  timezone: 'UTC';
+}
+
+export interface CommercialLicense {
+  code: string;
+  type: LicenseType;
+  status: 'available' | 'active' | 'revoked';
+  monthlyLimit: number;
+  bonusCredits: number;
+  priceCop: number;
+  notes: string;
+  reservedEmail?: string;
+  buyerName?: string;
+  buyerPhone?: string;
+  paymentMethod?: PaymentMethod;
+  paymentStatus?: SalePaymentStatus;
+  assignedToUid: string;
+  assignedToEmail: string;
+  createdByUid: string;
+  activatedAt?: Timestamp | null;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface AssistantMessage {
+  id: string;
+  ownerId: string;
+  role: 'user' | 'assistant';
+  text: string;
+  subject: string;
+  createdAt: Timestamp | null;
+}
+
+export interface UsageLog {
+  id: string;
+  ownerId: string;
+  moduleType: ModuleType | 'asistente';
+  subject: string;
+  level: string;
+  createdAt: Timestamp | null;
+}
+
+export interface SystemConfig {
+  trialLimit: number;
+  lifetimeMonthlyLimit: number;
+  defaultPackCredits: number;
+  lifetimePriceCop: number;
+  packPriceCop: number;
+  requireLicenseToUse?: boolean;
+  trialLinkEnabled?: boolean;
+  trialLinkToken?: string;
+  updatedAt?: Timestamp | null;
+}
+
+export interface AdminSecurityConfig {
+  uid: string;
+  passHash: string;
+  passSalt: string;
+  passVersion: number;
+  failedAttempts: number;
+  lockedUntilMs: number;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export type QrSecretMode = 'pin' | 'password';
+
+export interface QrSecurityConfig {
+  uid: string;
+  pinHash: string;
+  pinSalt: string;
+  secretMode: QrSecretMode;
+  pinVersion: number;
+  maxAttempts: number;
+  lockoutMinutes: number;
+  failedAttempts: number;
+  lockedUntilMs: number;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface EvaluationQr {
+  qrToken: string;
+  evaluationId: string;
+  ownerId: string;
+  evaluationTitle: string;
+  subject: string;
+  level: string;
+  status: 'active' | 'revoked';
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface GradingItemResult {
+  section: 'multipleChoice' | 'trueFalse' | 'openQuestion';
+  number: number;
+  studentAnswer: string;
+  expectedAnswer: string;
+  pointsEarned: number;
+  maxPoints: number;
+  isCorrect: boolean;
+  feedback: string;
+}
+
+export interface GradingRecord {
+  id: string;
+  ownerId: string;
+  evaluationId: string;
+  qrToken: string;
+  evaluationTitle: string;
+  subject: string;
+  studentLabel: string;
+  scoreEarned: number;
+  totalPoints: number;
+  percentage: number;
+  gradeScale5: number;
+  overallFeedback: string;
+  itemResults: GradingItemResult[];
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export type QrAuditEventType =
+  | 'pin_configured'
+  | 'pin_changed'
+  | 'pin_reset_reauth'
+  | 'pin_verify_success'
+  | 'pin_verify_failed'
+  | 'lockout_triggered'
+  | 'qr_generated'
+  | 'qr_revoked'
+  | 'qr_scanned_valid'
+  | 'qr_scan_denied'
+  | 'grading_completed';
+
+export interface QrAuditLog {
+  id: string;
+  ownerId: string;
+  eventType: QrAuditEventType;
+  severity: 'info' | 'warning' | 'alert';
+  qrToken: string;
+  details: string;
+  createdAt: Timestamp | null;
+}
+
+export interface AiGradeResponse {
+  scoreEarned: number;
+  totalPoints: number;
+  percentage: number;
+  gradeScale5: number;
+  overallFeedback: string;
+  itemResults: GradingItemResult[];
+}
+

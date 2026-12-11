@@ -1,0 +1,6 @@
+{
+  "name": "AULALISTA IA",
+  "description": "Tu aliado inteligente para enseñar mejor. Plataforma educativa con inteligencia artificial para crear clases, talleres, evaluaciones, presentaciones y guías en todas las materias.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

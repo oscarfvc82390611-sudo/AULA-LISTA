@@ -1,0 +1,419 @@
+import React, { useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  KeyRound,
+  LogOut,
+  Plus,
+  Save,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import {
+  buildWhatsAppLink,
+  EDUCATION_LEVELS,
+  formatCop,
+  getNextRenewalDateLabel,
+} from '../constants/education';
+import { redeemLicenseCode, updateUserPreferences } from '../services/firestoreService';
+import type { ServerTimeInfo, SystemConfig, UserProfile } from '../types';
+import { PWAInstallButton } from './PWAInstallButton';
+import { QrSecuritySettingsCard } from './QrSecuritySettingsCard';
+
+interface ProfileViewProps {
+  profile: UserProfile;
+  systemConfig: SystemConfig;
+  serverTime?: ServerTimeInfo | null;
+  materialsCount: number;
+  onProfileRefresh: () => Promise<void>;
+  onSignOut: () => Promise<void>;
+}
+
+export const ProfileView: React.FC<ProfileViewProps> = ({
+  profile,
+  systemConfig,
+  serverTime,
+  materialsCount,
+  onProfileRefresh,
+  onSignOut,
+}) => {
+  const [displayName, setDisplayName] = useState(profile.displayName);
+  const [institution, setInstitution] = useState(profile.institution);
+  const [defaultLevel, setDefaultLevel] = useState(profile.defaultLevel);
+  const [customSubjects, setCustomSubjects] = useState<string[]>(profile.customSubjects || []);
+  const [newSubject, setNewSubject] = useState('');
+
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [profileNotice, setProfileNotice] = useState<string | null>(null);
+  const [profileError, setProfileError] = useState<string | null>(null);
+
+  const [codeInput, setCodeInput] = useState('');
+  const [activating, setActivating] = useState(false);
+  const [licenseNotice, setLicenseNotice] = useState<string | null>(null);
+  const [licenseError, setLicenseError] = useState<string | null>(null);
+
+  const totalQuota = profile.aiMonthlyLimit + profile.aiBonusCredits;
+  const remainingQuota = Math.max(0, totalQuota - profile.aiUsedCount);
+
+  const handleAddSubject = () => {
+    const clean = newSubject.trim().slice(0, 60);
+    if (!clean || customSubjects.includes(clean) || customSubjects.length >= 30) return;
+    setCustomSubjects((prev) => [...prev, clean]);
+    setNewSubject('');
+  };
+
+  const handleRemoveSubject = (subject: string) => {
+    setCustomSubjects((prev) => prev.filter((s) => s !== subject));
+  };
+
+  const handleSaveProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSavingProfile(true);
+    setProfileNotice(null);
+    setProfileError(null);
+    try {
+      await updateUserPreferences(profile.uid, {
+        displayName,
+        institution,
+        defaultLevel,
+        customSubjects,
+      });
+      await onProfileRefresh();
+      setProfileNotice('Perfil y asignaturas personalizadas guardados correctamente.');
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : 'No fue posible actualizar tu perfil.');
+    } finally {
+      setSavingProfile(false);
+    }
+  };
+
+  const handleActivateCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!codeInput.trim()) return;
+    setActivating(true);
+    setLicenseNotice(null);
+    setLicenseError(null);
+    try {
+      const result = await redeemLicenseCode(profile, codeInput);
+      await onProfileRefresh();
+      setLicenseNotice(result.message);
+      setCodeInput('');
+    } catch (err) {
+      setLicenseError(
+        err instanceof Error ? err.message : 'No fue posible activar el código ingresado.'
+      );
+    } finally {
+      setActivating(false);
+    }
+  };
+
+  const statusText =
+    profile.licenseStatus === 'lifetime'
+      ? 'Licencia Vitalicia Activa (Pago único)'
+      : profile.licenseStatus === 'revoked'
+      ? 'Licencia Revocada'
+      : 'Prueba Gratuita Inicial';
+
+  return (
+    <div className="space-y-8">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200">
+        <div>
+          <p className="text-xs font-semibold text-[#0891B2] mb-1">Cuenta docente y licencia comercial</p>
+          <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0B1F3A]">Mi Perfil</h1>
+          <p className="text-sm text-slate-600 mt-1">
+            Administra tus datos institucionales, asignaturas propias, licencia vitalicia y capacidad de IA.
+          </p>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <PWAInstallButton variant="outline" />
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-300 text-xs font-semibold text-slate-700 hover:bg-red-50 hover:text-red-700 hover:border-red-200 transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>Cerrar sesión</span>
+          </button>
+        </div>
+      </div>
+
+      {/* License & AI Capacity Section */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div className="lg:col-span-6 bg-[#0B1F3A] text-white rounded-2xl p-6 sm:p-7 border-b-2 border-[#C89B3C] flex flex-col justify-between">
+          <div>
+            <div className="flex items-center gap-2 text-[#DFB75B] text-xs font-semibold mb-2">
+              <ShieldCheck className="w-4 h-4" />
+              <span>{statusText}</span>
+            </div>
+            <h2 className="font-display text-xl font-bold">{profile.displayName}</h2>
+            <p className="text-xs text-blue-200 mt-0.5">{profile.email}</p>
+
+            <div className="mt-6 grid grid-cols-3 gap-4 pt-5 border-t border-white/15">
+              <div>
+                <p className="text-[11px] text-blue-200">Disponibles</p>
+                <p className="font-mono tabular-nums text-2xl font-bold text-[#06B6D4] mt-0.5">
+                  {remainingQuota}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-blue-200">Usadas</p>
+                <p className="font-mono tabular-nums text-2xl font-bold text-white mt-0.5">
+                  {profile.aiUsedCount}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-blue-200">Materiales</p>
+                <p className="font-mono tabular-nums text-2xl font-bold text-white mt-0.5">
+                  {materialsCount}
+                </p>
+              </div>
+            </div>
+
+            <div className="mt-5 pt-4 border-t border-white/15 text-xs text-blue-200 space-y-1.5">
+              <p>
+                Cuota mensual:{' '}
+                <strong className="font-mono text-white">{profile.aiMonthlyLimit}</strong> · Créditos extra:{' '}
+                <strong className="font-mono text-white">{profile.aiBonusCredits}</strong>
+              </p>
+              {profile.licenseStatus === 'lifetime' ? (
+                <p className="text-[#F2D27A]">
+                  Renovación mensual automática gratis el{' '}
+                  <strong>
+                    {serverTime?.nextRenewalLabel ||
+                      getNextRenewalDateLabel(serverTime?.currentCycleKey || profile.usageCycleKey)}
+                  </strong>{' '}
+                  (si agotas tus créditos antes, esperas al día 1 sin pagar mensualidades).
+                </p>
+              ) : (
+                <p>
+                  Licencia Vitalicia Personal:{' '}
+                  <strong className="text-[#F2D27A]">{formatCop(systemConfig.lifetimePriceCop)} COP</strong>{' '}
+                  pago único ({systemConfig.lifetimeMonthlyLimit} generaciones/mes renovables).
+                </p>
+              )}
+              {profile.licenseCode && (
+                <p>
+                  Código vinculado: <strong className="font-mono text-[#F2D27A]">{profile.licenseCode}</strong>
+                </p>
+              )}
+              {profile.activeDeviceLabel && (
+                <p className="text-blue-200/80">
+                  Dispositivo personal activo: <strong className="text-white">{profile.activeDeviceLabel}</strong> (1 sesión simultánea).
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="mt-6">
+            <a
+              href={buildWhatsAppLink(
+                `Hola AULALISTA IA, soy ${profile.displayName} (${profile.email}). Deseo adquirir una Licencia Vitalicia Personal (${formatCop(systemConfig.lifetimePriceCop)} COP) o un Paquete Adicional de Generaciones.`
+              )}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex items-center justify-center w-full py-2.5 px-4 rounded-xl bg-white/10 border border-white/20 hover:bg-white/15 text-xs font-semibold text-white transition-colors"
+            >
+              Adquirir licencia personal o paquete por WhatsApp
+            </a>
+          </div>
+        </div>
+
+        {/* Redeem License / Pack Code Form */}
+        <form
+          onSubmit={handleActivateCode}
+          className="lg:col-span-6 bg-white border border-slate-200 rounded-2xl p-6 sm:p-7 flex flex-col justify-between"
+        >
+          <div>
+            <div className="flex items-center gap-2 text-[#1D63FF] text-xs font-semibold mb-2">
+              <KeyRound className="w-4 h-4" />
+              <span>Activación de código único</span>
+            </div>
+            <h2 className="font-display text-xl font-bold text-[#0B1F3A]">
+              Activar Licencia Vitalicia o Paquete IA
+            </h2>
+            <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
+              Ingresa el código único entregado tras tu pago único (ej: <span className="font-mono text-xs text-[#0B1F3A]">AULA-XXXX-XXXX-XXXX</span> o <span className="font-mono text-xs text-[#0B1F3A]">PACK-XXXX-XXXX-XXXX</span>). El código quedará vinculado de forma permanente a tu cuenta.
+            </p>
+
+            <div className="mt-5">
+              <label htmlFor="license-code-input" className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+                Código de activación
+              </label>
+              <input
+                id="license-code-input"
+                type="text"
+                value={codeInput}
+                onChange={(e) => setCodeInput(e.target.value.toUpperCase())}
+                placeholder="AULA-XXXX-XXXX-XXXX"
+                maxLength={40}
+                className="w-full px-4 py-3 rounded-xl bg-[#F7F9FC] border border-slate-300 font-mono text-sm tracking-wider text-[#0B1F3A] uppercase focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+              />
+            </div>
+
+            {licenseError && (
+              <div className="mt-4 p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{licenseError}</span>
+              </div>
+            )}
+
+            {licenseNotice && (
+              <div className="mt-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-start gap-2">
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>{licenseNotice}</span>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            disabled={activating || !codeInput.trim()}
+            className="mt-6 w-full py-3 px-4 rounded-xl bg-[#1D63FF] text-white text-sm font-semibold hover:bg-[#154ED6] disabled:opacity-50 transition-colors cursor-pointer"
+          >
+            {activating ? 'Validando y activando código...' : 'Activar código en mi cuenta'}
+          </button>
+        </form>
+      </section>
+
+      {/* Private Per-Teacher QR Security Configuration */}
+      <QrSecuritySettingsCard uid={profile.uid} />
+
+      {/* Teacher Preferences & Custom Subjects */}
+      <form
+        onSubmit={handleSaveProfile}
+        className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6"
+      >
+        <div>
+          <h2 className="font-display text-lg font-bold text-[#0B1F3A]">
+            Preferencias docentes y asignaturas personalizadas
+          </h2>
+          <p className="text-xs text-slate-500 mt-0.5">
+            Esta información se incluye automáticamente en las portadas de tus documentos Word y PDF.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+          <div>
+            <label htmlFor="prof-name" className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+              Nombre del docente
+            </label>
+            <input
+              id="prof-name"
+              type="text"
+              required
+              maxLength={120}
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="prof-inst" className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+              Colegio, universidad o academia
+            </label>
+            <input
+              id="prof-inst"
+              type="text"
+              maxLength={160}
+              value={institution}
+              onChange={(e) => setInstitution(e.target.value)}
+              placeholder="Ej: I.E. San José / Docente independiente"
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="prof-level" className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+              Nivel educativo predeterminado
+            </label>
+            <select
+              id="prof-level"
+              value={defaultLevel}
+              onChange={(e) => setDefaultLevel(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+            >
+              {EDUCATION_LEVELS.map((lvl) => (
+                <option key={lvl} value={lvl}>
+                  {lvl}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Custom Subjects Manager */}
+        <div className="pt-4 border-t border-slate-200 space-y-3">
+          <label htmlFor="custom-sub" className="block text-xs font-semibold text-[#0B1F3A]">
+            Asignaturas adicionales ({customSubjects.length}/30)
+          </label>
+          <div className="flex items-center gap-2 max-w-md">
+            <input
+              id="custom-sub"
+              type="text"
+              maxLength={60}
+              value={newSubject}
+              onChange={(e) => setNewSubject(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleAddSubject();
+                }
+              }}
+              placeholder="Ej: Emprendimiento, Francés, Robótica..."
+              className="flex-1 px-3.5 py-2 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+            />
+            <button
+              type="button"
+              onClick={handleAddSubject}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#0B1F3A] text-white text-xs font-semibold hover:bg-[#112C52] cursor-pointer whitespace-nowrap"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Agregar</span>
+            </button>
+          </div>
+
+          {customSubjects.length > 0 && (
+            <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl max-w-md">
+              {customSubjects.map((sub) => (
+                <div key={sub} className="px-3.5 py-2 flex items-center justify-between text-sm text-slate-700">
+                  <span>{sub}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveSubject(sub)}
+                    className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                    aria-label={`Eliminar ${sub}`}
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {profileError && (
+          <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+            {profileError}
+          </div>
+        )}
+        {profileNotice && (
+          <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800">
+            {profileNotice}
+          </div>
+        )}
+
+        <div className="flex justify-end">
+          <button
+            type="submit"
+            disabled={savingProfile}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1D63FF] text-white text-sm font-semibold hover:bg-[#154ED6] disabled:opacity-50 cursor-pointer"
+          >
+            <Save className="w-4 h-4" />
+            <span>{savingProfile ? 'Guardando...' : 'Guardar preferencias'}</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
