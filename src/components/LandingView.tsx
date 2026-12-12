@@ -333,9 +333,9 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 <ul className="mt-7 space-y-3 text-sm text-slate-100">
                   {[
                     `Licencia vitalicia personal de pago único (${formatCop(DEFAULT_SYSTEM_CONFIG.lifetimePriceCop)} COP)`,
-                    `Incluye ${DEFAULT_SYSTEM_CONFIG.lifetimeMonthlyLimit} generaciones mensuales renovables gratis el día 1 de cada mes`,
+                    `Incluye ${DEFAULT_SYSTEM_CONFIG.lifetimeMonthlyLimit} generaciones mensuales con IA renovables gratis el día 1 de cada mes`,
+                    'Plantillas Inteligentes ilimitadas (0 créditos) y exportación ilimitada a Word (.docx) y PDF (.pdf)',
                     `Paquetes adicionales opcionales de +${DEFAULT_SYSTEM_CONFIG.defaultPackCredits} generaciones (${formatCop(DEFAULT_SYSTEM_CONFIG.packPriceCop)} COP)`,
-                    'Exportación ilimitada a Word (.docx) y PDF (.pdf) de tus materiales guardados',
                     'Cuenta privada personal (1 docente · 1 dispositivo activo) con respaldo en la nube',
                   ].map((benefit) => (
                     <li key={benefit} className="flex items-start gap-2.5">

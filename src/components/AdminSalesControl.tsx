@@ -355,7 +355,7 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
 
   return (
     <div className="space-y-6">
-      {/* OFFICIAL LINKS PANEL: 15-CREDIT TRIAL LINK & 500-CREDIT SALES LINK */}
+      {/* OFFICIAL LINKS PANEL: 15-CREDIT TRIAL LINK & 200-CREDIT SALES LINK */}
       <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Link 1: Official Trial Link (15 credits) */}
         <div className="bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between space-y-4">
@@ -436,7 +436,7 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
           </div>
         </div>
 
-        {/* Link 2: Official Sales Link (500 credits/month · $90.000 COP lifetime) */}
+        {/* Link 2: Official Sales Link (200 credits/month · $90.000 COP lifetime) */}
         <div className="bg-[#0B1F3A] text-white border border-[#0B1F3A] rounded-2xl p-6 border-b-2 border-b-[#C89B3C] flex flex-col justify-between space-y-4">
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">

@@ -123,7 +123,7 @@ export const PAYMENT_METHODS = [
 
 export const DEFAULT_SYSTEM_CONFIG: SystemConfig = {
   trialLimit: 15,
-  lifetimeMonthlyLimit: 500,
+  lifetimeMonthlyLimit: 200,
   defaultPackCredits: 100,
   lifetimePriceCop: 90000,
   packPriceCop: 25000,

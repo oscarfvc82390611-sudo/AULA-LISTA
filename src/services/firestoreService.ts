@@ -250,7 +250,7 @@ export async function ensureUserProfile(
         await updateDoc(userRef, {
           role: 'admin',
           licenseStatus: 'lifetime',
-          aiMonthlyLimit: Math.max(existing.aiMonthlyLimit || 0, 500),
+          aiMonthlyLimit: Math.max(existing.aiMonthlyLimit || 0, DEFAULT_SYSTEM_CONFIG.lifetimeMonthlyLimit),
           usageCycleKey: existing.usageCycleKey || currentCycle,
           updatedAt: serverTimestamp(),
         });
@@ -271,7 +271,7 @@ export async function ensureUserProfile(
       licenseStatus: isSuperAdmin ? ('lifetime' as const) : ('trial' as const),
       licenseCode: '',
       lastPackCode: '',
-      aiMonthlyLimit: isSuperAdmin ? 500 : DEFAULT_SYSTEM_CONFIG.trialLimit,
+      aiMonthlyLimit: isSuperAdmin ? DEFAULT_SYSTEM_CONFIG.lifetimeMonthlyLimit : DEFAULT_SYSTEM_CONFIG.trialLimit,
       aiBonusCredits: 0,
       aiUsedCount: 0,
       usageCycleKey: currentCycle,

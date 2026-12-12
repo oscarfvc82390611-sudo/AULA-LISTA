@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertCircle, CheckCircle2, KeyRound, Loader2, Minus, Plus, Sparkles } from 'lucide-react';
+import { AlertCircle, CheckCircle2, KeyRound, Layers, Loader2, Minus, Plus, Sparkles } from 'lucide-react';
 import {
   DEFAULT_SUBJECTS,
   DIFFICULTY_LEVELS,
@@ -10,6 +10,7 @@ import {
   OTHER_SUBJECT_OPTION,
 } from '../constants/education';
 import { generateEducationalMaterial } from '../services/aiService';
+import { generateSmartTemplateMaterial } from '../services/templateEngine';
 import {
   checkAndRenewMonthlyQuota,
   fetchAuthoritativeServerTime,
@@ -119,6 +120,59 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
     }
   };
 
+  const prepareValidatedConfig = (): { effectiveConfig: ActivityConfig; effectiveSubject: string } | null => {
+    const effectiveSubject = (
+      isOtherSelected ? customSubjectInput.trim() : selectedSubjectOption.trim()
+    ).slice(0, 100);
+
+    if (isOtherSelected && !effectiveSubject) {
+      setError('Escribe el nombre de la asignatura, oficio, programa o especialidad antes de generar.');
+      return null;
+    }
+
+    if (!config.topic.trim()) {
+      setError('Escribe el tema que deseas enseñar para generar el recurso.');
+      return null;
+    }
+
+    const parsedCount = parseInt(studentCountText, 10);
+    const finalCount = Number.isNaN(parsedCount)
+      ? config.studentCount
+      : Math.max(1, Math.min(500, parsedCount));
+    const effectiveConfig: ActivityConfig = {
+      ...config,
+      subject: effectiveSubject,
+      studentCount: finalCount,
+    };
+    setConfig(effectiveConfig);
+    setStudentCountText(String(finalCount));
+    return { effectiveConfig, effectiveSubject };
+  };
+
+  const persistCustomSubjectIfNeeded = async (activeProfile: UserProfile, effectiveSubject: string) => {
+    const cleanForProfile = effectiveSubject.slice(0, 60);
+    if (
+      isOtherSelected &&
+      cleanForProfile &&
+      !DEFAULT_SUBJECTS.includes(cleanForProfile) &&
+      !(activeProfile.customSubjects || []).includes(cleanForProfile)
+    ) {
+      try {
+        const updatedCustom = Array.from(
+          new Set([...(activeProfile.customSubjects || []), cleanForProfile])
+        ).slice(0, 30);
+        await updateUserPreferences(activeProfile.uid, {
+          displayName: activeProfile.displayName,
+          institution: activeProfile.institution,
+          defaultLevel: activeProfile.defaultLevel,
+          customSubjects: updatedCustom,
+        });
+      } catch {
+        // Never block generation if custom subject list update fails
+      }
+    }
+  };
+
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -147,63 +201,20 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
     if (activeRemaining <= 0) {
       setError(
         activeProfile.licenseStatus === 'lifetime'
-          ? `Has utilizado tus ${activeTotal} créditos de este mes. Tu cupo de ${activeProfile.aiMonthlyLimit} créditos se renovará automáticamente el ${nextRenewalLabel} sin pagos adicionales.`
-          : 'Has agotado tus generaciones de prueba gratuita. Activa una Licencia Vitalicia Personal desde Mi Perfil o Contacto y Soporte.'
+          ? `Has utilizado tus ${activeTotal} créditos IA de este mes. Tu cupo de ${activeProfile.aiMonthlyLimit} créditos se renovará automáticamente el ${nextRenewalLabel} sin pagos adicionales. Mientras tanto, puedes seguir creando con Plantilla Inteligente (0 créditos).`
+          : 'Has agotado tus generaciones IA de prueba gratuita. Activa una Licencia Vitalicia Personal o usa el modo Plantilla Inteligente (0 créditos).'
       );
       return;
     }
 
-    const effectiveSubject = (
-      isOtherSelected ? customSubjectInput.trim() : selectedSubjectOption.trim()
-    ).slice(0, 100);
-
-    if (isOtherSelected && !effectiveSubject) {
-      setError('Escribe el nombre de la asignatura, oficio, programa o especialidad antes de generar.');
-      return;
-    }
-
-    if (!config.topic.trim()) {
-      setError('Escribe el tema que deseas enseñar para generar el recurso.');
-      return;
-    }
-
-    const parsedCount = parseInt(studentCountText, 10);
-    const finalCount = Number.isNaN(parsedCount)
-      ? config.studentCount
-      : Math.max(1, Math.min(500, parsedCount));
-    const effectiveConfig: ActivityConfig = {
-      ...config,
-      subject: effectiveSubject,
-      studentCount: finalCount,
-    };
-    setConfig(effectiveConfig);
-    setStudentCountText(String(finalCount));
+    const prepared = prepareValidatedConfig();
+    if (!prepared) return;
+    const { effectiveConfig, effectiveSubject } = prepared;
 
     setGenerating(true);
     setSavedMaterial(null);
     try {
-      // Persist new custom specialty typed via "Otra" so the teacher can re-select or edit it later
-      const cleanForProfile = effectiveSubject.slice(0, 60);
-      if (
-        isOtherSelected &&
-        cleanForProfile &&
-        !DEFAULT_SUBJECTS.includes(cleanForProfile) &&
-        !(activeProfile.customSubjects || []).includes(cleanForProfile)
-      ) {
-        try {
-          const updatedCustom = Array.from(
-            new Set([...(activeProfile.customSubjects || []), cleanForProfile])
-          ).slice(0, 30);
-          await updateUserPreferences(activeProfile.uid, {
-            displayName: activeProfile.displayName,
-            institution: activeProfile.institution,
-            defaultLevel: activeProfile.defaultLevel,
-            customSubjects: updatedCustom,
-          });
-        } catch {
-          // Never block generation if custom subject list update fails
-        }
-      }
+      await persistCustomSubjectIfNeeded(activeProfile, effectiveSubject);
 
       const content = await generateEducationalMaterial(moduleType, effectiveConfig);
       setGeneratedContent(content);
@@ -213,13 +224,53 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
       const saved = await saveMaterialToLibrary(activeProfile.uid, moduleType, effectiveConfig, content);
       setSavedMaterial(saved);
       onMaterialSaved(saved);
-      setSaveNotice('Material generado y guardado automáticamente en Mi Biblioteca.');
+      setSaveNotice('Material generado con IA y guardado automáticamente en Mi Biblioteca.');
       await onProfileRefresh();
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
           : 'Ocurrió un error al generar el material educativo.'
+      );
+    } finally {
+      setGenerating(false);
+    }
+  };
+
+  const handleGenerateTemplate = async () => {
+    setError(null);
+    setSaveNotice(null);
+
+    if (isRevoked) {
+      setError('Tu licencia se encuentra suspendida. Contacta a soporte comercial al 310 570 5568.');
+      return;
+    }
+
+    const prepared = prepareValidatedConfig();
+    if (!prepared) return;
+    const { effectiveConfig, effectiveSubject } = prepared;
+
+    setGenerating(true);
+    setSavedMaterial(null);
+    try {
+      await persistCustomSubjectIfNeeded(profile, effectiveSubject);
+
+      const content = generateSmartTemplateMaterial(moduleType, effectiveConfig);
+      setGeneratedContent(content);
+
+      // Save directly to Mi Biblioteca with 0 AI credits consumed
+      const saved = await saveMaterialToLibrary(profile.uid, moduleType, effectiveConfig, content);
+      setSavedMaterial(saved);
+      onMaterialSaved(saved);
+      setSaveNotice(
+        'Plantilla Inteligente creada al instante (0 créditos IA) y guardada en Mi Biblioteca. Puedes editarla y exportarla a Word o PDF.'
+      );
+      await onProfileRefresh();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'No fue posible guardar la plantilla en tu biblioteca.'
       );
     } finally {
       setGenerating(false);
@@ -292,10 +343,15 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
             <KeyRound className="w-5 h-5 text-amber-700 mt-0.5 shrink-0" />
             <div>
               <p className="text-sm font-semibold text-amber-900">
-                Alcanzaste tu límite de generaciones IA
+                Alcanzaste tus créditos IA de este ciclo — puedes seguir trabajando sin costo
               </p>
               <p className="text-xs text-amber-800 mt-0.5">
-                Activa tu código de Licencia Vitalicia o un paquete adicional de generaciones para continuar creando.
+                {profile.licenseStatus === 'lifetime'
+                  ? `Tus ${profile.aiMonthlyLimit} créditos IA se renuevan gratis el ${
+                      serverTime?.nextRenewalLabel ||
+                      getNextRenewalDateLabel(serverTime?.currentCycleKey || profile.usageCycleKey)
+                    }. Mientras tanto, usa "Plantilla Inteligente (0 créditos)" abajo de forma ilimitada y exporta a Word o PDF.`
+                  : 'Usa "Plantilla Inteligente (0 créditos)" de forma ilimitada o activa tu Licencia Vitalicia Personal para desbloquear créditos IA mensuales.'}
               </p>
             </div>
           </div>
@@ -304,7 +360,7 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
             onClick={() => onNavigate('perfil')}
             className="px-4 py-2 rounded-xl bg-[#0B1F3A] text-white text-xs font-semibold hover:bg-[#112C52] whitespace-nowrap cursor-pointer"
           >
-            Activar código ahora
+            {profile.licenseStatus === 'lifetime' ? 'Ver mi cupo' : 'Activar código ahora'}
           </button>
         </div>
       )}
@@ -612,9 +668,22 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
         </div>
 
         {error && (
-          <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
-            <span>{error}</span>
+          <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+              <span>{error}</span>
+            </div>
+            {!isRevoked && config.topic.trim().length > 0 && (
+              <button
+                type="button"
+                disabled={generating}
+                onClick={() => void handleGenerateTemplate()}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-white border border-red-300 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Layers className="w-3.5 h-3.5 text-[#0891B2]" />
+                <span>Usar Plantilla Inteligente (0 créditos)</span>
+              </button>
+            )}
           </div>
         )}
 
@@ -625,27 +694,39 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
           </div>
         )}
 
-        <div className="flex flex-wrap items-center justify-between gap-4 pt-2 border-t border-slate-200">
-          <p className="text-xs text-slate-500">
-            Al generarse, el material se guarda automáticamente en tu biblioteca privada y podrás exportarlo a Word o PDF.
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 pt-3 border-t border-slate-200">
+          <p className="text-xs text-slate-500 max-w-md">
+            Elige <strong className="text-[#0B1F3A]">Generar con IA</strong> (1 crédito) para redacción avanzada o{' '}
+            <strong className="text-[#0B1F3A]">Plantilla Inteligente</strong> (0 créditos, ilimitada) lista para editar y exportar a Word o PDF.
           </p>
-          <button
-            type="submit"
-            disabled={generating || remainingQuota <= 0 || isRevoked}
-            className="inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl bg-[#1D63FF] text-white text-sm font-semibold hover:bg-[#154ED6] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
-          >
-            {generating ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Diseñando material con Gemini IA...</span>
-              </>
-            ) : (
-              <>
-                <Sparkles className="w-4 h-4" />
-                <span>{meta.actionLabel}</span>
-              </>
-            )}
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              disabled={generating || isRevoked}
+              onClick={() => void handleGenerateTemplate()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-white border border-slate-300 text-[#0B1F3A] text-sm font-semibold hover:bg-slate-50 hover:border-[#0891B2] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <Layers className="w-4 h-4 text-[#0891B2]" />
+              <span>Plantilla Inteligente (0 créditos)</span>
+            </button>
+            <button
+              type="submit"
+              disabled={generating || remainingQuota <= 0 || isRevoked}
+              className="inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl bg-[#1D63FF] text-white text-sm font-semibold hover:bg-[#154ED6] disabled:opacity-50 transition-colors whitespace-nowrap cursor-pointer"
+            >
+              {generating ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Generando material...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-4 h-4" />
+                  <span>{meta.actionLabel} (1 crédito IA)</span>
+                </>
+              )}
+            </button>
+          </div>
         </div>
       </form>
 

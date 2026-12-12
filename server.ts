@@ -512,7 +512,7 @@ async function ensureBackendQuotaAndAutoRenew(
     const exhaustedMessage =
       licenseStatus === 'lifetime'
         ? `Has utilizado tus ${totalQuota} créditos de este mes. Tu cupo de ${aiMonthlyLimit} créditos se renovará automáticamente el ${serverTime.nextRenewalLabel} sin pagos adicionales.`
-        : `Has agotado tus ${totalQuota} generaciones de prueba gratuita. Activa tu Licencia Vitalicia Personal para obtener 500 créditos mensuales renovables.`;
+        : `Has agotado tus ${totalQuota} generaciones de prueba gratuita. Activa tu Licencia Vitalicia Personal para obtener 200 créditos mensuales renovables.`;
     return {
       allowed: false,
       statusCode: 403,

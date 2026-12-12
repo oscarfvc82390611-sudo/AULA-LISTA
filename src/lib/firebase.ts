@@ -2,6 +2,7 @@ import { initializeApp } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
+  onAuthStateChanged,
   reauthenticateWithPopup,
   signInWithPopup,
   signOut,
@@ -85,9 +86,14 @@ export async function signOutUser() {
   return signOut(auth);
 }
 
+let connectionChecked = false;
+
 async function testConnection() {
+  if (connectionChecked) return;
+  connectionChecked = true;
   try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
+    // systemConfig/global is explicitly readable by any verified signed-in user in firestore.rules
+    await getDocFromServer(doc(db, 'systemConfig', 'global'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.error('No se pudo conectar con Firestore. Verifica la configuración de Firebase.');
@@ -95,4 +101,11 @@ async function testConnection() {
   }
 }
 
-void testConnection();
+if (typeof window !== 'undefined') {
+  const unsubscribeConnectionCheck = onAuthStateChanged(auth, (user) => {
+    if (user && user.emailVerified) {
+      unsubscribeConnectionCheck();
+      void testConnection();
+    }
+  });
+}

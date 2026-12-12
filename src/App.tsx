@@ -304,11 +304,33 @@ function AulaListaWorkspace() {
     try {
       await signInWithGoogle();
     } catch (err: unknown) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code || '')
+          : '';
       const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes('popup-closed-by-user')) {
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request' ||
+        msg.includes('popup-closed-by-user')
+      ) {
         setAuthError('Inicio de sesión cancelado. Intenta nuevamente cuando estés listo.');
+      } else if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+        setAuthError(
+          'Este dominio web aún no está autorizado en Firebase Authentication. Agrégalo en Dominios autorizados (solo el dominio, sin https://) para habilitar el ingreso con Google.'
+        );
+      } else if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
+        setAuthError(
+          'Tu navegador bloqueó la ventana emergente de Google. Permite las ventanas emergentes para este sitio e intenta de nuevo.'
+        );
+      } else if (code === 'auth/network-request-failed' || msg.includes('network-request-failed')) {
+        setAuthError(
+          'No se pudo conectar con Google por un problema de red. Verifica tu conexión a internet e intenta nuevamente.'
+        );
       } else {
-        setAuthError('No fue posible iniciar sesión con Google. Verifica que las ventanas emergentes estén permitidas.');
+        setAuthError(
+          `No fue posible iniciar sesión con Google${code ? ` (${code})` : ''}. Intenta nuevamente o verifica los permisos del navegador.`
+        );
       }
     }
   };
