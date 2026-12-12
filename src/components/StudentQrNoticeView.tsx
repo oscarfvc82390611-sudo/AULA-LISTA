@@ -60,7 +60,7 @@ export const StudentQrNoticeView: React.FC<StudentQrNoticeViewProps> = ({
             <p className="leading-relaxed">
               Este código QR (<span className="font-mono font-semibold text-[#0B1F3A]">{qrToken}</span>)
               sirve únicamente como identificador técnico para que el docente califique la evaluación dentro
-              de AULALISTA IA.
+              de AULALISTA.
             </p>
             <ul className="space-y-1.5 text-xs text-slate-600 pt-1">
               <li>• No contiene respuestas correctas ni solucionarios.</li>
@@ -93,7 +93,7 @@ export const StudentQrNoticeView: React.FC<StudentQrNoticeViewProps> = ({
               onClick={onBackHome}
               className="w-full py-2.5 px-4 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#0B1F3A] text-sm font-medium transition-colors cursor-pointer"
             >
-              Volver a AULALISTA IA
+              Volver a AULALISTA
             </button>
           </div>
         </div>

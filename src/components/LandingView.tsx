@@ -181,7 +181,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 <div className="relative h-full min-h-[300px] lg:min-h-[440px] rounded-2xl overflow-hidden border border-slate-200 bg-[#0B1F3A]">
                   <img
                     src={IMAGES.heroClassroom}
-                    alt="Espacio moderno de preparación docente con AULALISTA IA"
+                    alt="Espacio moderno de preparación docente con AULALISTA"
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                   />
@@ -280,11 +280,10 @@ export const LandingView: React.FC<LandingViewProps> = ({
               <div className="lg:col-span-7">
                 <p className="text-sm font-semibold text-[#0891B2] mb-2">Cobertura curricular total</p>
                 <h2 className="font-display text-3xl font-bold text-[#0B1F3A] mb-4">
-                  Funciona para todas las materias y todos los niveles educativos
+                  Funciona para todas las materias, especialidades técnicas y niveles educativos
                 </h2>
                 <p className="text-sm sm:text-base text-slate-600 leading-relaxed mb-6">
-                  Incluye 21 áreas académicas y técnicas predeterminadas, además de la opción de crear tus
-                  propias asignaturas personalizadas dentro de tu perfil docente.
+                  Incluye 22 asignaturas académicas y especialidades de formación técnica y profesional predeterminadas, además de la opción abierta «Otra» para escribir y guardar cualquier oficio, programa o especialidad.
                 </p>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 text-sm text-slate-700 pb-6 border-b border-slate-200">
@@ -314,7 +313,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
             <div className="lg:col-span-7 bg-[#0B1F3A] text-white rounded-2xl p-8 sm:p-10 flex flex-col justify-between relative overflow-hidden">
               <img
                 src={IMAGES.brandCover}
-                alt="Arte editorial de AULALISTA IA"
+                alt="Arte editorial de AULALISTA"
                 referrerPolicy="no-referrer"
                 className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none"
               />
@@ -359,7 +358,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 </button>
                 <a
                   href={buildWhatsAppLink(
-                    'Hola, deseo información para adquirir la Licencia Vitalicia de pago único de AULALISTA IA.'
+                    'Hola, deseo información para adquirir la Licencia Vitalicia de pago único de AULALISTA.'
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -387,7 +386,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 </p>
 
                 <div className="mt-6 py-5 border-y border-slate-200">
-                  <p className="text-xs text-slate-500">Línea oficial de ventas y soporte AULALISTA IA</p>
+                  <p className="text-xs text-slate-500">Línea oficial de ventas y soporte AULALISTA</p>
                   <p className="mt-1 font-mono tabular-nums text-2xl font-semibold text-[#0B1F3A]">
                     +57 {COMMERCIAL_PHONE_DISPLAY}
                   </p>
@@ -396,7 +395,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 <div className="mt-6 space-y-3">
                   <a
                     href={buildWhatsAppLink(
-                      'Hola equipo de AULALISTA IA, quiero recibir asesoría sobre licencias y planes educativos.'
+                      'Hola equipo de AULALISTA, quiero recibir asesoría sobre licencias y planes educativos.'
                     )}
                     target="_blank"
                     rel="noopener noreferrer"

@@ -52,7 +52,7 @@ export const SupportView: React.FC<SupportViewProps> = ({ profile, systemConfig 
           <div className="mt-8 grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <a
               href={buildWhatsAppLink(
-                `Hola equipo de AULALISTA IA, soy ${profile.displayName} (${profile.email}). Necesito información comercial y soporte.`
+                `Hola equipo de AULALISTA, soy ${profile.displayName} (${profile.email}). Necesito información comercial y soporte.`
               )}
               target="_blank"
               rel="noopener noreferrer"
@@ -81,7 +81,7 @@ export const SupportView: React.FC<SupportViewProps> = ({ profile, systemConfig 
               Web Progresiva (PWA) preparada para crecer
             </h3>
             <p className="text-sm text-slate-600 mt-2 leading-relaxed">
-              Instala AULALISTA IA en tu celular o tableta hoy mismo como aplicación web progresiva. Tu cuenta, licencia y biblioteca están alojadas en Firebase para sincronizarse sin cambios con una futura aplicación móvil nativa Android.
+              Instala AULALISTA en tu celular o tableta hoy mismo como aplicación web progresiva. Tu cuenta, licencia y biblioteca están alojadas en Firebase para sincronizarse sin cambios con una futura aplicación móvil nativa Android.
             </p>
           </div>
           <div className="mt-6">
@@ -125,7 +125,7 @@ export const SupportView: React.FC<SupportViewProps> = ({ profile, systemConfig 
           </div>
           <a
             href={buildWhatsAppLink(
-              `Hola AULALISTA IA, deseo comprar la Licencia Vitalicia de pago único (${formatCop(systemConfig.lifetimePriceCop)} COP) para mi cuenta ${profile.email}.`
+              `Hola AULALISTA, deseo comprar la Licencia Vitalicia de pago único (${formatCop(systemConfig.lifetimePriceCop)} COP) para mi cuenta ${profile.email}.`
             )}
             target="_blank"
             rel="noopener noreferrer"
@@ -163,7 +163,7 @@ export const SupportView: React.FC<SupportViewProps> = ({ profile, systemConfig 
           </div>
           <a
             href={buildWhatsAppLink(
-              `Hola AULALISTA IA, deseo adquirir un Paquete Adicional de +${systemConfig.defaultPackCredits} generaciones para mi cuenta ${profile.email}.`
+              `Hola AULALISTA, deseo adquirir un Paquete Adicional de +${systemConfig.defaultPackCredits} generaciones para mi cuenta ${profile.email}.`
             )}
             target="_blank"
             rel="noopener noreferrer"
@@ -189,7 +189,7 @@ export const SupportView: React.FC<SupportViewProps> = ({ profile, systemConfig 
           </div>
           <a
             href={buildWhatsAppLink(
-              `Hola AULALISTA IA, deseo cotizar licencias institucionales para mi colegio/universidad/academia. Mi correo es ${profile.email}.`
+              `Hola AULALISTA, deseo cotizar licencias institucionales para mi colegio/universidad/academia. Mi correo es ${profile.email}.`
             )}
             target="_blank"
             rel="noopener noreferrer"

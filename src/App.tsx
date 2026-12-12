@@ -565,7 +565,7 @@ function AulaListaWorkspace() {
               <AulaListaLogo variant="dark" size="sm" />
             </div>
             <div className="hidden lg:flex items-center gap-2 text-sm min-w-0">
-              <span className="text-slate-400">AULALISTA IA</span>
+              <span className="text-slate-400">AULALISTA</span>
               <span className="text-slate-300">/</span>
               <span className="font-semibold text-[#0B1F3A] truncate">
                 {SECTION_LABELS[section]}
@@ -796,7 +796,7 @@ function AulaListaWorkspace() {
             </div>
             <div className="p-6 space-y-4">
               <p className="text-sm text-slate-600 leading-relaxed">
-                Tu cuenta personal de AULALISTA IA se abrió recientemente desde{' '}
+                Tu cuenta personal de AULALISTA se abrió recientemente desde{' '}
                 <strong className="text-[#0B1F3A]">{deviceConflictLabel}</strong>. Cada licencia es personal e intransferible y solo puede permanecer activa en un dispositivo a la vez.
               </p>
               <div className="flex flex-col gap-2.5 pt-1">
@@ -808,7 +808,7 @@ function AulaListaWorkspace() {
                 >
                   {reclaimingDevice
                     ? 'Activando este dispositivo...'
-                    : 'Usar AULALISTA IA en este dispositivo'}
+                    : 'Usar AULALISTA en este dispositivo'}
                 </button>
                 <button
                   type="button"

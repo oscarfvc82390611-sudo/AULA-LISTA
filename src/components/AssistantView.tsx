@@ -1,7 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { AlertCircle, Loader2, Send, Trash2 } from 'lucide-react';
-import { DEFAULT_SUBJECTS, getNextRenewalDateLabel } from '../constants/education';
+import {
+  DEFAULT_SUBJECTS,
+  getNextRenewalDateLabel,
+  OTHER_SUBJECT_OPTION,
+} from '../constants/education';
 import { askEducationalAssistant } from '../services/aiService';
 import {
   checkAndRenewMonthlyQuota,
@@ -10,6 +14,7 @@ import {
   incrementUserUsageAndLog,
   listChatMessages,
   saveChatMessage,
+  updateUserPreferences,
 } from '../services/firestoreService';
 import type { AssistantMessage, ServerTimeInfo, UserProfile } from '../types';
 
@@ -31,8 +36,15 @@ export const AssistantView: React.FC<AssistantViewProps> = ({
   serverTime,
   onProfileRefresh,
 }) => {
-  const allSubjects = ['Todas las materias', ...DEFAULT_SUBJECTS, ...(profile.customSubjects || [])];
+  const savedCustomSubjects = (profile.customSubjects || []).filter(
+    (s) => s && s !== OTHER_SUBJECT_OPTION && !DEFAULT_SUBJECTS.includes(s)
+  );
+  const allSubjects = Array.from(
+    new Set(['Todas las materias', ...DEFAULT_SUBJECTS, ...savedCustomSubjects])
+  );
   const [selectedSubject, setSelectedSubject] = useState(allSubjects[0]);
+  const [customSubject, setCustomSubject] = useState('');
+  const isOtherSelected = selectedSubject === OTHER_SUBJECT_OPTION;
   const [messages, setMessages] = useState<AssistantMessage[]>([]);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [input, setInput] = useState('');
@@ -102,27 +114,57 @@ export const AssistantView: React.FC<AssistantViewProps> = ({
       return;
     }
 
+    const effectiveSubject = (
+      isOtherSelected ? customSubject.trim() : selectedSubject.trim()
+    ).slice(0, 100);
+    if (isOtherSelected && !effectiveSubject) {
+      setError('Escribe el nombre de la asignatura, oficio o especialidad antes de enviar tu consulta.');
+      return;
+    }
+
     setSending(true);
     setInput('');
     try {
-      const savedUserMsg = await saveChatMessage(activeProfile.uid, 'user', cleanText, selectedSubject);
+      const cleanForProfile = effectiveSubject.slice(0, 60);
+      if (
+        isOtherSelected &&
+        cleanForProfile &&
+        !DEFAULT_SUBJECTS.includes(cleanForProfile) &&
+        !(activeProfile.customSubjects || []).includes(cleanForProfile)
+      ) {
+        try {
+          const updatedCustom = Array.from(
+            new Set([...(activeProfile.customSubjects || []), cleanForProfile])
+          ).slice(0, 30);
+          await updateUserPreferences(activeProfile.uid, {
+            displayName: activeProfile.displayName,
+            institution: activeProfile.institution,
+            defaultLevel: activeProfile.defaultLevel,
+            customSubjects: updatedCustom,
+          });
+        } catch {
+          // Never block assistant conversation if profile preference update fails
+        }
+      }
+
+      const savedUserMsg = await saveChatMessage(activeProfile.uid, 'user', cleanText, effectiveSubject);
       const nextHistory = [...messages, savedUserMsg];
       setMessages(nextHistory);
 
       const reply = await askEducationalAssistant({
         message: cleanText,
-        subject: selectedSubject,
+        subject: effectiveSubject,
         level: activeProfile.defaultLevel,
         history: nextHistory.slice(-10).map((m) => ({ role: m.role, text: m.text })),
       });
 
-      const savedAssistantMsg = await saveChatMessage(activeProfile.uid, 'assistant', reply, selectedSubject);
+      const savedAssistantMsg = await saveChatMessage(activeProfile.uid, 'assistant', reply, effectiveSubject);
       setMessages((prev) => [...prev, savedAssistantMsg]);
 
-      await incrementUserUsageAndLog(activeProfile, 'asistente', selectedSubject, activeProfile.defaultLevel);
+      await incrementUserUsageAndLog(activeProfile, 'asistente', effectiveSubject, activeProfile.defaultLevel);
       await onProfileRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No fue posible consultar al Asistente IA.');
+      setError(err instanceof Error ? err.message : 'No fue posible consultar al Asistente.');
     } finally {
       setSending(false);
     }
@@ -147,9 +189,9 @@ export const AssistantView: React.FC<AssistantViewProps> = ({
           <p className="text-xs font-semibold text-[#0891B2]">Conversación pedagógica con Gemini</p>
           <h1 className="font-display text-2xl font-bold text-[#0B1F3A]">Asistente Educativo IA</h1>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <select
-            aria-label="Materia de enfoque"
+            aria-label="Asignatura o especialidad de enfoque"
             value={selectedSubject}
             onChange={(e) => setSelectedSubject(e.target.value)}
             className="px-3 py-2 rounded-xl bg-white border border-slate-300 text-xs font-medium text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
@@ -159,7 +201,21 @@ export const AssistantView: React.FC<AssistantViewProps> = ({
                 {s}
               </option>
             ))}
+            <option value={OTHER_SUBJECT_OPTION}>{OTHER_SUBJECT_OPTION}</option>
           </select>
+
+          {isOtherSelected && (
+            <input
+              type="text"
+              required
+              maxLength={100}
+              value={customSubject}
+              onChange={(e) => setCustomSubject(e.target.value)}
+              aria-label="Escribe tu especialidad personalizada"
+              placeholder="Especialidad * (ej: Mecánica Diesel)"
+              className="px-3 py-2 rounded-xl bg-white border border-[#1D63FF] text-xs text-[#0B1F3A] focus:outline-none focus:ring-2 focus:ring-[#1D63FF] w-56"
+            />
+          )}
 
           {messages.length > 0 && (
             confirmClear ? (
@@ -241,7 +297,7 @@ export const AssistantView: React.FC<AssistantViewProps> = ({
                     msg.role === 'user' ? 'text-blue-200' : 'text-[#0891B2]'
                   }`}
                 >
-                  {msg.role === 'user' ? `Tú · ${msg.subject}` : 'Asistente Educativo AULALISTA IA'}
+                  {msg.role === 'user' ? `Tú · ${msg.subject}` : 'Asistente Educativo AULALISTA'}
                 </p>
                 {msg.role === 'assistant' ? (
                   <div className="prose prose-sm prose-slate max-w-none space-y-2 [&>ul]:list-disc [&>ul]:pl-5 [&>ol]:list-decimal [&>ol]:pl-5 [&>h1]:font-display [&>h2]:font-display [&>h3]:font-display [&>h3]:font-bold [&>h3]:text-[#0B1F3A]">

@@ -7,6 +7,7 @@ import {
   EDUCATION_LEVELS,
   getNextRenewalDateLabel,
   MODULE_METADATA,
+  OTHER_SUBJECT_OPTION,
 } from '../constants/education';
 import { generateEducationalMaterial } from '../services/aiService';
 import {
@@ -48,9 +49,18 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
   onNavigate,
   onOpenCalificador,
 }) => {
-  const allSubjects = Array.from(new Set([...DEFAULT_SUBJECTS, ...(profile.customSubjects || [])]));
+  const savedCustomSubjects = (profile.customSubjects || []).filter(
+    (s) => s && s !== OTHER_SUBJECT_OPTION && !DEFAULT_SUBJECTS.includes(s)
+  );
+  const selectableSubjects = Array.from(new Set([...DEFAULT_SUBJECTS, ...savedCustomSubjects]));
+  const [selectedSubjectOption, setSelectedSubjectOption] = useState<string>(
+    selectableSubjects[0] || 'Matemáticas'
+  );
+  const [customSubjectInput, setCustomSubjectInput] = useState<string>('');
+  const isOtherSelected = selectedSubjectOption === OTHER_SUBJECT_OPTION;
+
   const [config, setConfig] = useState<ActivityConfig>({
-    subject: allSubjects[0] || 'Matemáticas',
+    subject: selectableSubjects[0] || 'Matemáticas',
     topic: '',
     level: profile.defaultLevel || 'Secundaria',
     studentAge: '13 - 15 años',
@@ -86,7 +96,7 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
 
   const handleAddCustomSubject = async () => {
     const clean = newSubjectInput.trim().slice(0, 60);
-    if (!clean) return;
+    if (!clean || clean.toLowerCase() === OTHER_SUBJECT_OPTION.toLowerCase()) return;
     setAddingSubject(true);
     try {
       const updated = Array.from(new Set([...(profile.customSubjects || []), clean])).slice(0, 30);
@@ -97,11 +107,13 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
         customSubjects: updated,
       });
       await onProfileRefresh();
+      setSelectedSubjectOption(clean);
+      setCustomSubjectInput('');
       setConfig((prev) => ({ ...prev, subject: clean }));
       setNewSubjectInput('');
       setShowAddSubject(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'No se pudo guardar la asignatura.');
+      setError(err instanceof Error ? err.message : 'No se pudo guardar la especialidad.');
     } finally {
       setAddingSubject(false);
     }
@@ -141,6 +153,15 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
       return;
     }
 
+    const effectiveSubject = (
+      isOtherSelected ? customSubjectInput.trim() : selectedSubjectOption.trim()
+    ).slice(0, 100);
+
+    if (isOtherSelected && !effectiveSubject) {
+      setError('Escribe el nombre de la asignatura, oficio, programa o especialidad antes de generar.');
+      return;
+    }
+
     if (!config.topic.trim()) {
       setError('Escribe el tema que deseas enseñar para generar el recurso.');
       return;
@@ -150,13 +171,40 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
     const finalCount = Number.isNaN(parsedCount)
       ? config.studentCount
       : Math.max(1, Math.min(500, parsedCount));
-    const effectiveConfig: ActivityConfig = { ...config, studentCount: finalCount };
+    const effectiveConfig: ActivityConfig = {
+      ...config,
+      subject: effectiveSubject,
+      studentCount: finalCount,
+    };
     setConfig(effectiveConfig);
     setStudentCountText(String(finalCount));
 
     setGenerating(true);
     setSavedMaterial(null);
     try {
+      // Persist new custom specialty typed via "Otra" so the teacher can re-select or edit it later
+      const cleanForProfile = effectiveSubject.slice(0, 60);
+      if (
+        isOtherSelected &&
+        cleanForProfile &&
+        !DEFAULT_SUBJECTS.includes(cleanForProfile) &&
+        !(activeProfile.customSubjects || []).includes(cleanForProfile)
+      ) {
+        try {
+          const updatedCustom = Array.from(
+            new Set([...(activeProfile.customSubjects || []), cleanForProfile])
+          ).slice(0, 30);
+          await updateUserPreferences(activeProfile.uid, {
+            displayName: activeProfile.displayName,
+            institution: activeProfile.institution,
+            defaultLevel: activeProfile.defaultLevel,
+            customSubjects: updatedCustom,
+          });
+        } catch {
+          // Never block generation if custom subject list update fails
+        }
+      }
+
       const content = await generateEducationalMaterial(moduleType, effectiveConfig);
       setGeneratedContent(content);
 
@@ -267,11 +315,11 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
         className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6"
       >
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-          {/* Subject */}
+          {/* Subject / Specialty */}
           <div>
             <div className="flex items-center justify-between mb-1.5">
               <label htmlFor="subject-select" className="text-xs font-semibold text-[#0B1F3A]">
-                Asignatura
+                Asignatura o especialidad
               </label>
               <button
                 type="button"
@@ -279,28 +327,83 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
                 className="inline-flex items-center gap-1 text-xs font-medium text-[#1D63FF] hover:underline cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Nueva materia</span>
+                <span>Guardar especialidad</span>
               </button>
             </div>
             <select
               id="subject-select"
-              value={config.subject}
-              onChange={(e) => setConfig((prev) => ({ ...prev, subject: e.target.value }))}
+              value={selectedSubjectOption}
+              onChange={(e) => {
+                const next = e.target.value;
+                setSelectedSubjectOption(next);
+                if (next === OTHER_SUBJECT_OPTION) {
+                  setConfig((prev) => ({ ...prev, subject: customSubjectInput.trim() }));
+                } else {
+                  setConfig((prev) => ({ ...prev, subject: next }));
+                }
+              }}
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
             >
-              {allSubjects.map((s) => (
+              {selectableSubjects.map((s) => (
                 <option key={s} value={s}>
                   {s}
                 </option>
               ))}
+              <option value={OTHER_SUBJECT_OPTION}>{OTHER_SUBJECT_OPTION}</option>
             </select>
+
+            {isOtherSelected && (
+              <div className="mt-2.5 space-y-1">
+                <label
+                  htmlFor="custom-subject-input"
+                  className="block text-[11px] font-semibold text-[#0B1F3A]"
+                >
+                  Nombre de la asignatura, oficio o especialidad *
+                </label>
+                <input
+                  id="custom-subject-input"
+                  type="text"
+                  required
+                  maxLength={100}
+                  value={customSubjectInput}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setCustomSubjectInput(val);
+                    setConfig((prev) => ({ ...prev, subject: val.trim() }));
+                  }}
+                  placeholder="Ej: Soldadura Industrial, Enfermería Auxiliar, Gastronomía, Derecho..."
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white border border-[#1D63FF] text-sm text-[#0F172A] focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+                />
+                <p className="text-[11px] text-slate-500">
+                  Se usará como contexto en todo el recurso y en los documentos Word y PDF exportados.
+                </p>
+              </div>
+            )}
+
+            {!isOtherSelected && savedCustomSubjects.includes(selectedSubjectOption) && (
+              <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-500">
+                <span>Especialidad personalizada guardada</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomSubjectInput(selectedSubjectOption);
+                    setSelectedSubjectOption(OTHER_SUBJECT_OPTION);
+                    setConfig((prev) => ({ ...prev, subject: selectedSubjectOption }));
+                  }}
+                  className="font-medium text-[#1D63FF] hover:underline cursor-pointer"
+                >
+                  Editar nombre
+                </button>
+              </div>
+            )}
+
             {showAddSubject && (
               <div className="mt-2 flex items-center gap-2">
                 <input
                   type="text"
                   value={newSubjectInput}
                   onChange={(e) => setNewSubjectInput(e.target.value)}
-                  placeholder="Ej: Robótica, Música, Derecho..."
+                  placeholder="Ej: Robótica, Mecánica Automotriz, Balística..."
                   maxLength={60}
                   className="flex-1 px-3 py-2 rounded-xl border border-slate-300 text-xs focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
                 />
@@ -328,7 +431,7 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
               maxLength={200}
               value={config.topic}
               onChange={(e) => setConfig((prev) => ({ ...prev, topic: e.target.value }))}
-              placeholder="Ej: Ecuaciones lineales, La célula eucariota, Comprensión lectora crítica, Contabilidad básica..."
+              placeholder="Ej: Sistema de frenos hidráulicos, Cadena de custodia, Ecuaciones lineales, Contabilidad básica..."
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm text-[#0F172A] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
             />
           </div>

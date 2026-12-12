@@ -1,6 +1,6 @@
 import type { DifficultyLevel, ModuleType, SystemConfig } from '../types';
 
-export const BRAND_NAME = 'AULALISTA IA';
+export const BRAND_NAME = 'AULALISTA';
 export const BRAND_SLOGAN = 'Tu aliado inteligente para enseñar mejor';
 export const SUPER_ADMIN_EMAIL = 'oscarfvc82390611@gmail.com';
 
@@ -14,28 +14,31 @@ export const IMAGES = {
   multidisciplinaryDesk: '/src/assets/images/multidisciplinary_education_desk_1796958357544.jpg',
 };
 
+export const OTHER_SUBJECT_OPTION = 'Otra';
+
 export const DEFAULT_SUBJECTS: string[] = [
   'Matemáticas',
-  'Español',
-  'Literatura',
-  'Inglés',
-  'Idiomas',
+  'Español y Literatura',
   'Ciencias Naturales',
   'Biología',
-  'Química',
   'Física',
+  'Química',
   'Ciencias Sociales',
   'Historia',
   'Geografía',
-  'Informática',
-  'Tecnología',
-  'Educación Artística',
+  'Inglés',
+  'Informática y Tecnología',
   'Educación Física',
-  'Filosofía',
-  'Ética',
-  'Economía',
+  'Artes',
   'Contabilidad',
-  'Formación Técnica y Profesional',
+  'Administración',
+  'Electricidad',
+  'Electrónica',
+  'Mecánica',
+  'Criminalística',
+  'Seguridad y Salud en el Trabajo',
+  'Emprendimiento',
+  'Formación Técnica',
 ];
 
 export const EDUCATION_LEVELS: string[] = [

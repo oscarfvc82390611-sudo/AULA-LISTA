@@ -377,7 +377,7 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
             </div>
 
             <p className="text-xs text-slate-600 leading-relaxed">
-              Compártelo con docentes interesados para que prueben AULALISTA IA con{' '}
+              Compártelo con docentes interesados para que prueben AULALISTA con{' '}
               <strong>{systemConfig.trialLimit} generaciones gratis</strong> (1 sola vez por cuenta). Al terminar los 15 créditos, la app les ofrece comprar tu licencia vitalicia.
             </p>
 
@@ -403,7 +403,7 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
 
               <a
                 href={buildWhatsAppLink(
-                  `¡Hola! Te comparto el enlace oficial de prueba gratuita de AULALISTA IA (${systemConfig.trialLimit} generaciones gratis para crear clases, talleres, evaluaciones, presentaciones y guías en cualquier materia). Ingresa con tu cuenta Google aquí: ${officialTrialUrl}`
+                  `¡Hola! Te comparto el enlace oficial de prueba gratuita de AULALISTA (${systemConfig.trialLimit} generaciones gratis para crear clases, talleres, evaluaciones, presentaciones y guías en cualquier materia). Ingresa con tu cuenta Google aquí: ${officialTrialUrl}`
                 )}
                 target="_blank"
                 rel="noopener noreferrer"
@@ -480,7 +480,7 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
 
             <a
               href={buildWhatsAppLink(
-                `¡Hola! Conoce AULALISTA IA — Tu aliado inteligente para enseñar mejor. Licencia Vitalicia Personal por un solo pago de ${formatCop(
+                `¡Hola! Conoce AULALISTA — Tu aliado inteligente para enseñar mejor. Licencia Vitalicia Personal por un solo pago de ${formatCop(
                   systemConfig.lifetimePriceCop
                 )} COP (incluye ${systemConfig.lifetimeMonthlyLimit} generaciones mensuales renovables gratis cada mes, exportación Word/PDF y Calificador QR). Ingresa aquí: ${officialSalesUrl}`
               )}
@@ -722,7 +722,7 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
               <a
                 href={buildDirectPhoneWhatsApp(
                   lastCreatedSale.buyerPhone,
-                  `¡Hola ${lastCreatedSale.buyerName || ''}! Gracias por adquirir tu Licencia Vitalicia Personal de AULALISTA IA (${formatCop(
+                  `¡Hola ${lastCreatedSale.buyerName || ''}! Gracias por adquirir tu Licencia Vitalicia Personal de AULALISTA (${formatCop(
                     lastCreatedSale.priceCop
                   )} COP pago único · ${
                     lastCreatedSale.type === 'lifetime'
@@ -923,7 +923,7 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
                         <a
                           href={buildDirectPhoneWhatsApp(
                             lic.buyerPhone,
-                            `¡Hola ${lic.buyerName || ''}! Aquí tienes tu acceso personal de AULALISTA IA.\nCódigo: ${
+                            `¡Hola ${lic.buyerName || ''}! Aquí tienes tu acceso personal de AULALISTA.\nCódigo: ${
                               lic.code
                             }\nEnlace directo de activación: ${personalLink}`
                           )}

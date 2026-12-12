@@ -319,7 +319,7 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
         ).catch(() => {});
         setScanStatus({
           type: 'error',
-          text: 'El código ingresado o escaneado no tiene formato válido de evaluación AULALISTA IA (QR-...).',
+          text: 'El código ingresado o escaneado no tiene formato válido de evaluación AULALISTA (QR-...).',
         });
         return;
       }
@@ -1101,7 +1101,7 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
                   <div className="w-48 h-48 border-2 border-[#06B6D4] rounded-2xl" />
                 </div>
                 <p className="text-center text-xs text-blue-100 py-2 bg-[#0B1F3A]">
-                  Enfoca el código QR de la evaluación AULALISTA IA...
+                  Enfoca el código QR de la evaluación AULALISTA...
                 </p>
               </div>
             )}

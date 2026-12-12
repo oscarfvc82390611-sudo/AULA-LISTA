@@ -15,9 +15,9 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'AULALISTA IA — Tu aliado inteligente para enseñar mejor',
+          name: 'AULALISTA — Tu aliado inteligente para enseñar mejor',
           short_name: 'AULALISTA',
-          description: 'Plataforma educativa con inteligencia artificial para crear clases, talleres, evaluaciones, presentaciones y guías.',
+          description: 'Plataforma educativa para crear clases, talleres, evaluaciones, presentaciones y guías en cualquier asignatura o especialidad.',
           theme_color: '#0B1F3A',
           background_color: '#0B1F3A',
           display: 'standalone',

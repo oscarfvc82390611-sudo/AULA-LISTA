@@ -32,6 +32,8 @@ try {
 }
 
 // Server-side Gemini client (API key stays strictly on the server)
+const GEMINI_TEXT_MODEL = 'gemini-3.5-flash-lite';
+
 function getGeminiClient(): GoogleGenAI | null {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
@@ -45,6 +47,108 @@ function getGeminiClient(): GoogleGenAI | null {
       },
     },
   });
+}
+
+// Short-lived response cache (15 min, max 50 entries) to avoid redundant Gemini quota calls on identical requests
+const generateCache = new Map<string, { content: unknown; expiresAt: number }>();
+const GENERATE_CACHE_TTL_MS = 15 * 60 * 1000;
+
+function buildGenerateCacheKey(moduleType: string, config: Record<string, unknown>): string {
+  const normalize = (v: unknown) => String(v ?? '').trim().toLowerCase();
+  return JSON.stringify([
+    moduleType,
+    normalize(config.subject),
+    normalize(config.topic),
+    normalize(config.level),
+    normalize(config.difficulty),
+    normalize(config.duration),
+    normalize(config.studentAge),
+    Number(config.studentCount || 25),
+    normalize(config.learningObjective),
+    normalize(config.extraInstructions),
+  ]);
+}
+
+function getCachedGeneration(key: string): unknown | null {
+  const entry = generateCache.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    generateCache.delete(key);
+    return null;
+  }
+  return entry.content;
+}
+
+function setCachedGeneration(key: string, content: unknown): void {
+  if (generateCache.size >= 50) {
+    const oldestKey = generateCache.keys().next().value;
+    if (oldestKey !== undefined) generateCache.delete(oldestKey);
+  }
+  generateCache.set(key, { content, expiresAt: Date.now() + GENERATE_CACHE_TTL_MS });
+}
+
+function parseGeminiErrorInfo(err: unknown): {
+  isQuota: boolean;
+  isDailyQuota: boolean;
+  isAuthError: boolean;
+  retryDelaySec: number;
+  message: string;
+} {
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  const isQuota = message.includes('429') || message.includes('RESOURCE_EXHAUSTED');
+  const retryMatch = message.match(/"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"/);
+  const retryDelaySec = retryMatch ? Math.ceil(Number(retryMatch[1])) : 0;
+  const isDailyQuota =
+    isQuota &&
+    (message.includes('RequestsPerDay') ||
+      message.includes('per day') ||
+      retryDelaySec > 120);
+  const isAuthError =
+    message.includes('API_KEY_INVALID') ||
+    message.includes('403') ||
+    message.includes('PERMISSION_DENIED');
+  return { isQuota, isDailyQuota, isAuthError, retryDelaySec, message };
+}
+
+async function callGeminiWithBackoff<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    const info = parseGeminiErrorInfo(err);
+    // Retry once automatically ONLY for short per-minute bursts, never for daily quota exhaustion
+    if (info.isQuota && !info.isDailyQuota && info.retryDelaySec > 0 && info.retryDelaySec <= 15) {
+      await new Promise((resolve) => setTimeout(resolve, (info.retryDelaySec + 1) * 1000));
+      return fn();
+    }
+    throw err;
+  }
+}
+
+function respondGeminiError(
+  res: Response,
+  endpoint: string,
+  err: unknown,
+  fallbackMessage: string
+): void {
+  const info = parseGeminiErrorInfo(err);
+  if (info.isQuota) {
+    console.warn(`[AULALISTA] ${endpoint} cuota Gemini alcanzada (${info.isDailyQuota ? 'diaria' : 'por minuto'}).`);
+    res.status(429).json({
+      error: info.isDailyQuota
+        ? 'Se alcanzó el límite diario gratuito de solicitudes de Gemini API. Espera a que se restablezca la cuota o configura una clave con facturación en Settings > Secrets.'
+        : 'Se alcanzó temporalmente el límite por minuto de Gemini. Espera unos segundos e intenta nuevamente.',
+    });
+    return;
+  }
+  if (info.isAuthError) {
+    console.warn(`[AULALISTA] ${endpoint} clave GEMINI_API_KEY inválida o sin permisos.`);
+    res.status(503).json({
+      error: 'Verifica tu clave GEMINI_API_KEY en el panel Settings > Secrets.',
+    });
+    return;
+  }
+  console.error(`Gemini ${endpoint} error:`, err);
+  res.status(500).json({ error: fallbackMessage });
 }
 
 // In-memory rate limiter per authenticated UID (20 requests per minute)
@@ -188,7 +292,7 @@ function startMonthlyCycleMonitor(): void {
     lastCycleCheckIso = info.serverNowIso;
     if (info.currentCycleKey !== lastMonitoredCycleKey) {
       console.log(
-        `[AULALISTA IA] Nuevo ciclo mensual detectado por reloj del servidor: ${lastMonitoredCycleKey} -> ${info.currentCycleKey}`
+        `[AULALISTA] Nuevo ciclo mensual detectado por reloj del servidor: ${lastMonitoredCycleKey} -> ${info.currentCycleKey}`
       );
       lastMonitoredCycleKey = info.currentCycleKey;
     }
@@ -918,11 +1022,11 @@ function buildModulePrompt(moduleType: string, config: Record<string, unknown>):
   };
 
   return `
-Actúa como un especialista senior en pedagogía, diseño curricular y didáctica en español para Colombia y Latinoamérica.
-Crea un material educativo de calidad comercial listo para usar inmediatamente en clase.
+Actúa como un especialista senior en pedagogía, diseño curricular, formación técnica, tecnológica, profesional y didáctica en español para Colombia y Latinoamérica.
+Crea un material educativo de calidad comercial listo para usar inmediatamente en clase, taller o formación práctica.
 
 PARÁMETROS DE CONFIGURACIÓN:
-- Asignatura: ${subject}
+- Asignatura o especialidad: ${subject}
 - Tema central: ${topic}
 - Nivel educativo: ${level}
 - Edad aproximada de estudiantes: ${studentAge || 'Acorde al nivel educativo'}
@@ -936,7 +1040,9 @@ TAREA ESPECÍFICA:
 ${moduleDirectives[moduleType] || moduleDirectives.clase}
 
 REGLAS DE CALIDAD:
-- Todo el contenido debe estar escrito en excelente español académico, claro, inclusivo y adaptado a la edad y nivel indicados.
+- Todo el contenido debe estar estrictamente enfocado en la asignatura o especialidad "${subject}", reflejando su nombre, terminología técnica/disciplinar real, procedimientos, normativas o casos prácticos propios de esa área en títulos, instrucciones, ejercicios, rúbricas y criterios de evaluación.
+- Si "${subject}" corresponde a un área técnica, tecnológica, profesional u oficio (por ejemplo Mecánica, Criminalística, Electricidad, Electrónica, Seguridad y Salud en el Trabajo o cualquier especialidad personalizada), aplica rigor técnico, ejemplos reales de práctica profesional y criterios de desempeño acordes al área.
+- Todo el contenido debe estar escrito en excelente español académico y técnico, claro, inclusivo y adaptado a la edad y nivel indicados.
 - No uses texto de relleno, marcadores genéricos ni explicaciones superficiales; entrega contenido real, completo y útil.
 - Responde únicamente con el objeto JSON solicitado según el esquema.
 `.trim();
@@ -954,7 +1060,7 @@ async function startServer() {
     const serverTime = getAuthoritativeServerTime();
     res.json({
       status: 'ok',
-      service: 'AULALISTA IA API',
+      service: 'AULALISTA API',
       geminiConfigured,
       currentCycleKey: serverTime.currentCycleKey,
       nextRenewalIso: serverTime.nextRenewalIso,
@@ -1034,19 +1140,28 @@ async function startServer() {
         return;
       }
 
+      const cacheKey = buildGenerateCacheKey(moduleType, config);
+      const cached = getCachedGeneration(cacheKey);
+      if (cached) {
+        res.json({ content: cached });
+        return;
+      }
+
       const prompt = buildModulePrompt(moduleType, config);
       const responseSchema = getSchemaForModule(moduleType);
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: prompt,
-        config: {
-          systemInstruction:
-            'Eres el motor pedagógico oficial de AULALISTA IA. Diseñas recursos docentes de máxima calidad académica, claros, aplicables en aula y 100% estructurados en español.',
-          responseMimeType: 'application/json',
-          responseSchema,
-        },
-      });
+      const response = await callGeminiWithBackoff(() =>
+        ai.models.generateContent({
+          model: GEMINI_TEXT_MODEL,
+          contents: prompt,
+          config: {
+            systemInstruction:
+              'Eres el motor pedagógico oficial de AULALISTA. Diseñas recursos docentes y de formación técnica o profesional de máxima calidad académica, claros, aplicables y 100% estructurados en español.',
+            responseMimeType: 'application/json',
+            responseSchema,
+          },
+        })
+      );
 
       const rawText = (response.text ?? '').trim();
       if (!rawText) {
@@ -1055,23 +1170,15 @@ async function startServer() {
       }
 
       const content = JSON.parse(rawText);
+      setCachedGeneration(cacheKey, content);
       res.json({ content });
     } catch (err: unknown) {
-      console.error('Gemini /api/ai/generate error:', err);
-      const message = err instanceof Error ? err.message : 'Error inesperado al generar contenido con IA.';
-      if (message.includes('429') || message.includes('RESOURCE_EXHAUSTED')) {
-        res.status(429).json({
-          error: 'Se alcanzó temporalmente el límite de cuota de Gemini. Intenta de nuevo en unos instantes.',
-        });
-        return;
-      }
-      if (message.includes('API_KEY_INVALID') || message.includes('403') || message.includes('PERMISSION_DENIED')) {
-        res.status(503).json({
-          error: 'Verifica tu clave GEMINI_API_KEY en el panel Settings > Secrets.',
-        });
-        return;
-      }
-      res.status(500).json({ error: 'No fue posible generar el material con IA. Intenta nuevamente.' });
+      respondGeminiError(
+        res,
+        '/api/ai/generate',
+        err,
+        'No fue posible generar el material con IA. Intenta nuevamente.'
+      );
     }
   });
 
@@ -1117,15 +1224,15 @@ async function startServer() {
           }))
         : [];
 
-      const systemInstruction = `Eres el Asistente Educativo de AULALISTA IA ("Tu aliado inteligente para enseñar mejor").
-Ayudas a profesores, instructores, docentes particulares, colegios, universidades y academias en TODAS las materias.
+      const systemInstruction = `Eres el Asistente Educativo de AULALISTA ("Tu aliado inteligente para enseñar mejor").
+Ayudas a profesores, instructores de formación técnica, tecnológica y profesional, docentes particulares, colegios, universidades y academias en TODAS las materias y especialidades.
 Contexto actual del docente:
-- Asignatura seleccionada: ${String(subject || 'Todas las materias').slice(0, 100)}
+- Asignatura o especialidad seleccionada: ${String(subject || 'Todas las materias').slice(0, 100)}
 - Nivel educativo preferido: ${String(level || 'General').slice(0, 80)}
 
 Directrices:
-- Responde siempre en español claro, práctico y pedagógico.
-- Propón ejemplos concretos, dinámicas de aula, explicaciones paso a paso, estrategias de evaluación y adaptaciones para distintos ritmos de aprendizaje.
+- Responde siempre en español claro, práctico y pedagógico, utilizando terminología real y rigurosa propia de la especialidad seleccionada.
+- Propón ejemplos concretos, dinámicas de aula o taller, explicaciones paso a paso, estrategias de evaluación y adaptaciones para distintos ritmos de aprendizaje.
 - Usa formato Markdown limpio con subtítulos y listas cuando ayude a la lectura rápida del docente.`;
 
       const contents = [
@@ -1133,13 +1240,15 @@ Directrices:
         { role: 'user', parts: [{ text: cleanMessage }] },
       ];
 
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents,
-        config: {
-          systemInstruction,
-        },
-      });
+      const response = await callGeminiWithBackoff(() =>
+        ai.models.generateContent({
+          model: GEMINI_TEXT_MODEL,
+          contents,
+          config: {
+            systemInstruction,
+          },
+        })
+      );
 
       const reply = (response.text ?? '').trim();
       if (!reply) {
@@ -1149,8 +1258,12 @@ Directrices:
 
       res.json({ reply });
     } catch (err: unknown) {
-      console.error('Gemini /api/ai/assistant error:', err);
-      res.status(500).json({ error: 'Error al consultar el Asistente Educativo IA. Intenta de nuevo.' });
+      respondGeminiError(
+        res,
+        '/api/ai/assistant',
+        err,
+        'Error al consultar el Asistente Educativo IA. Intenta de nuevo.'
+      );
     }
   });
 
@@ -1746,12 +1859,12 @@ Directrices:
         };
 
         const promptText = `
-Actúa como un evaluador pedagógico riguroso y justo de AULALISTA IA.
+Actúa como un evaluador pedagógico riguroso y justo de AULALISTA.
 Califica la entrega del estudiante comparándola estrictamente con la clave y criterios de la evaluación del docente.
 
 EVALUACIÓN:
 - Título: ${String(evaluationTitle || '').slice(0, 200)}
-- Asignatura: ${String(subject || '').slice(0, 100)}
+- Asignatura o especialidad: ${String(subject || '').slice(0, 100)}
 - Nivel: ${String(level || '').slice(0, 80)}
 - Estudiante / Código: ${cleanStudentLabel}
 
@@ -1785,16 +1898,18 @@ REGLAS DE CALIFICACIÓN:
         }
         parts.push({ text: promptText });
 
-        const response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: { parts },
-          config: {
-            systemInstruction:
-              'Eres el Calificador IA oficial de AULALISTA IA. Calificas evaluaciones docentes con precisión matemática, equidad pedagógica y claridad en español.',
-            responseMimeType: 'application/json',
-            responseSchema: gradingSchema,
-          },
-        });
+        const response = await callGeminiWithBackoff(() =>
+          ai.models.generateContent({
+            model: GEMINI_TEXT_MODEL,
+            contents: { parts },
+            config: {
+              systemInstruction:
+                'Eres el Calificador oficial de AULALISTA. Calificas evaluaciones docentes con precisión matemática, equidad pedagógica y claridad en español.',
+              responseMimeType: 'application/json',
+              responseSchema: gradingSchema,
+            },
+          })
+        );
 
         const raw = (response.text ?? '').trim();
         if (!raw) {
@@ -1805,8 +1920,12 @@ REGLAS DE CALIFICACIÓN:
         const result = JSON.parse(raw);
         res.json({ result });
       } catch (err) {
-        console.error('Gemini /api/ai/grade error:', err);
-        res.status(500).json({ error: 'No fue posible completar la calificación con IA. Intenta nuevamente.' });
+        respondGeminiError(
+          res,
+          '/api/ai/grade',
+          err,
+          'No fue posible completar la calificación con IA. Intenta nuevamente.'
+        );
       }
     }
   );
@@ -1823,6 +1942,55 @@ REGLAS DE CALIFICACIÓN:
       },
       appType: 'spa',
     });
+
+    if (disableHmr) {
+      // Serve a zero-WebSocket /@vite/client shim when DISABLE_HMR=true so Vite CSS/React modules
+      // load cleanly without attempting wss://...:24678 connections that throw unhandled rejections.
+      app.get('/@vite/client', (_req: Request, res: Response) => {
+        res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+        res.setHeader('Cache-Control', 'no-store');
+        res.send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  }
+  style.textContent = content;
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    document.head.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  const noop = () => {};
+  return {
+    data: {},
+    accept: noop,
+    acceptExports: noop,
+    dispose: noop,
+    prune: noop,
+    invalidate: noop,
+    on: noop,
+    off: noop,
+    send: noop,
+  };
+}
+export function injectQuery(url) {
+  return url;
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
+      });
+    }
+
     app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
@@ -1835,11 +2003,11 @@ REGLAS DE CALIFICACIÓN:
   startMonthlyCycleMonitor();
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`AULALISTA IA server running on http://0.0.0.0:${PORT}`);
+    console.log(`AULALISTA server running on http://0.0.0.0:${PORT}`);
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start AULALISTA IA server:', err);
+  console.error('Failed to start AULALISTA server:', err);
   process.exit(1);
 });

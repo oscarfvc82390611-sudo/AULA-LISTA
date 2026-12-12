@@ -323,7 +323,7 @@ export async function lookupOwnedEvaluationQr(
 > {
   const clean = qrToken.trim().toUpperCase();
   if (!isValidQrTokenFormat(clean)) {
-    return { status: 'denied', reason: 'El código QR escaneado no corresponde a un formato válido de AULALISTA IA.' };
+    return { status: 'denied', reason: 'El código QR escaneado no corresponde a un formato válido de AULALISTA.' };
   }
 
   try {

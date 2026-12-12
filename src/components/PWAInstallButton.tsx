@@ -57,7 +57,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             <div className="flex items-start justify-between gap-4 mb-4">
               <div>
                 <h3 id="pwa-guide-title" className="text-lg font-bold text-[#0B1F3A]">
-                  Instalar AULALISTA IA en tu dispositivo
+                  Instalar AULALISTA en tu dispositivo
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Aplicación Web Progresiva (PWA) sin ocupar espacio extra
@@ -76,7 +76,7 @@ export const PWAInstallButton: React.FC<PWAInstallButtonProps> = ({
             {isIOS ? (
               <ol className="space-y-2.5 text-sm text-slate-700 list-decimal list-inside leading-relaxed">
                 <li>
-                  Abre AULALISTA IA en <strong>Safari</strong> desde tu iPhone o iPad.
+                  Abre AULALISTA en <strong>Safari</strong> desde tu iPhone o iPad.
                 </li>
                 <li>
                   Toca el botón <strong>Compartir</strong> en la barra inferior del navegador.

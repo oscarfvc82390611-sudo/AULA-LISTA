@@ -1,13 +1,16 @@
 import React, { useState } from 'react';
 import {
   AlertCircle,
+  Check,
   CheckCircle2,
   KeyRound,
   LogOut,
+  Pencil,
   Plus,
   Save,
   ShieldCheck,
   Trash2,
+  X,
 } from 'lucide-react';
 import {
   buildWhatsAppLink,
@@ -42,6 +45,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [defaultLevel, setDefaultLevel] = useState(profile.defaultLevel);
   const [customSubjects, setCustomSubjects] = useState<string[]>(profile.customSubjects || []);
   const [newSubject, setNewSubject] = useState('');
+  const [editingSubjectIndex, setEditingSubjectIndex] = useState<number | null>(null);
+  const [editingSubjectValue, setEditingSubjectValue] = useState('');
 
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileNotice, setProfileNotice] = useState<string | null>(null);
@@ -62,8 +67,21 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
     setNewSubject('');
   };
 
+  const handleSaveEditedSubject = (idx: number) => {
+    const clean = editingSubjectValue.trim().slice(0, 60);
+    if (!clean) return;
+    setCustomSubjects((prev) => {
+      const next = [...prev];
+      next[idx] = clean;
+      return Array.from(new Set(next));
+    });
+    setEditingSubjectIndex(null);
+    setEditingSubjectValue('');
+  };
+
   const handleRemoveSubject = (subject: string) => {
     setCustomSubjects((prev) => prev.filter((s) => s !== subject));
+    setEditingSubjectIndex(null);
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -207,7 +225,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div className="mt-6">
             <a
               href={buildWhatsAppLink(
-                `Hola AULALISTA IA, soy ${profile.displayName} (${profile.email}). Deseo adquirir una Licencia Vitalicia Personal (${formatCop(systemConfig.lifetimePriceCop)} COP) o un Paquete Adicional de Generaciones.`
+                `Hola AULALISTA, soy ${profile.displayName} (${profile.email}). Deseo adquirir una Licencia Vitalicia Personal (${formatCop(systemConfig.lifetimePriceCop)} COP) o un Paquete Adicional de Generaciones.`
               )}
               target="_blank"
               rel="noopener noreferrer"
@@ -342,10 +360,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
 
-        {/* Custom Subjects Manager */}
+        {/* Custom Subjects & Specialties Manager */}
         <div className="pt-4 border-t border-slate-200 space-y-3">
           <label htmlFor="custom-sub" className="block text-xs font-semibold text-[#0B1F3A]">
-            Asignaturas adicionales ({customSubjects.length}/30)
+            Especialidades y asignaturas personalizadas ({customSubjects.length}/30)
           </label>
           <div className="flex items-center gap-2 max-w-md">
             <input
@@ -360,7 +378,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   handleAddSubject();
                 }
               }}
-              placeholder="Ej: Emprendimiento, Francés, Robótica..."
+              placeholder="Ej: Soldadura Industrial, Enfermería, Balística..."
               className="flex-1 px-3.5 py-2 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
             />
             <button
@@ -375,17 +393,69 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           {customSubjects.length > 0 && (
             <div className="divide-y divide-slate-200 border border-slate-200 rounded-xl max-w-md">
-              {customSubjects.map((sub) => (
-                <div key={sub} className="px-3.5 py-2 flex items-center justify-between text-sm text-slate-700">
-                  <span>{sub}</span>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveSubject(sub)}
-                    className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
-                    aria-label={`Eliminar ${sub}`}
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+              {customSubjects.map((sub, idx) => (
+                <div key={`${sub}-${idx}`} className="px-3.5 py-2 flex items-center justify-between gap-2 text-sm text-slate-700">
+                  {editingSubjectIndex === idx ? (
+                    <div className="flex-1 flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        maxLength={60}
+                        value={editingSubjectValue}
+                        onChange={(e) => setEditingSubjectValue(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleSaveEditedSubject(idx);
+                          }
+                        }}
+                        className="flex-1 px-2.5 py-1 rounded-lg border border-[#1D63FF] text-xs focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => handleSaveEditedSubject(idx)}
+                        className="p-1 text-emerald-600 hover:text-emerald-700 cursor-pointer"
+                        aria-label="Guardar cambio"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingSubjectIndex(null);
+                          setEditingSubjectValue('');
+                        }}
+                        className="p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
+                        aria-label="Cancelar edición"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <span className="truncate">{sub}</span>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingSubjectIndex(idx);
+                            setEditingSubjectValue(sub);
+                          }}
+                          className="p-1 text-slate-400 hover:text-[#1D63FF] cursor-pointer"
+                          aria-label={`Editar ${sub}`}
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveSubject(sub)}
+                          className="p-1 text-slate-400 hover:text-red-600 cursor-pointer"
+                          aria-label={`Eliminar ${sub}`}
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </>
+                  )}
                 </div>
               ))}
             </div>

@@ -67,12 +67,12 @@ export const LicenseRequiredGate: React.FC<LicenseRequiredGateProps> = ({
           <h1 className="font-display text-2xl sm:text-3xl font-bold">
             {isRevoked
               ? 'Tu licencia se encuentra suspendida'
-              : 'Activa tu Licencia Personal de AULALISTA IA'}
+              : 'Activa tu Licencia Personal de AULALISTA'}
           </h1>
           <p className="text-sm text-blue-100 mt-2 leading-relaxed max-w-2xl">
             {isRevoked
               ? 'Comunícate con nuestra línea comercial para revisar el estado de tu licencia.'
-              : 'Cada licencia de AULALISTA IA es única y exclusiva para un solo docente. Ingresa el código personal que recibiste después de tu pago único para habilitar todos los generadores IA, el Calificador QR y el Asistente Educativo.'}
+              : 'Cada licencia de AULALISTA es única y exclusiva para un solo docente. Ingresa el código personal que recibiste después de tu pago único para habilitar todos los generadores, el Calificador QR y el Asistente Educativo.'}
           </p>
         </div>
 
@@ -128,7 +128,7 @@ export const LicenseRequiredGate: React.FC<LicenseRequiredGateProps> = ({
             <div className="pt-3 border-t border-slate-200 flex flex-wrap items-center gap-2.5">
               <a
                 href={buildWhatsAppLink(
-                  `Hola AULALISTA IA, soy ${profile.displayName} (${profile.email}). Deseo comprar mi Licencia Vitalicia Personal de pago único (${formatCop(systemConfig.lifetimePriceCop)} COP) para activar mi cuenta.`
+                  `Hola AULALISTA, soy ${profile.displayName} (${profile.email}). Deseo comprar mi Licencia Vitalicia Personal de pago único (${formatCop(systemConfig.lifetimePriceCop)} COP) para activar mi cuenta.`
                 )}
                 target="_blank"
                 rel="noopener noreferrer"

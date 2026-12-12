@@ -446,7 +446,7 @@ export async function activateOfficialTrialLink(
     return {
       profile: refreshed.exists() ? (refreshed.data() as UserProfile) : profile,
       unlocked: true,
-      message: `¡Prueba oficial activada! Tienes ${trialCredits} generaciones gratuitas para probar AULALISTA IA.`,
+      message: `¡Prueba oficial activada! Tienes ${trialCredits} generaciones gratuitas para probar AULALISTA.`,
     };
   } catch {
     return {
@@ -523,7 +523,7 @@ export async function redeemLicenseCode(
 ): Promise<{ type: LicenseType; message: string }> {
   const normalizedCode = rawCode.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
   if (normalizedCode.length < 6 || normalizedCode.length > 40) {
-    throw new Error('Formato de código inválido. Verifica el código entregado por AULALISTA IA.');
+    throw new Error('Formato de código inválido. Verifica el código entregado por AULALISTA.');
   }
 
   const licPath = `licenses/${normalizedCode}`;

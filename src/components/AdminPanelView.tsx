@@ -440,7 +440,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200">
         <div>
           <p className="text-xs font-semibold text-[#C89B3C] mb-1">
-            Acceso restringido · Administración AULALISTA IA
+            Acceso restringido · Administración AULALISTA
           </p>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0B1F3A]">
             Panel Administrativo
@@ -768,7 +768,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                           {lic.status === 'available' && (
                             <a
                               href={buildWhatsAppLink(
-                                `Hola, aquí tienes tu código personal e intransferible de AULALISTA IA: ${lic.code}${
+                                `Hola, aquí tienes tu código personal e intransferible de AULALISTA: ${lic.code}${
                                   lic.reservedEmail ? ` (vinculado exclusivamente a ${lic.reservedEmail})` : ''
                                 }. Inicia sesión con tu cuenta Google y actívalo para disfrutar ${
                                   lic.type === 'lifetime'

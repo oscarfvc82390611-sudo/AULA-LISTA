@@ -311,7 +311,7 @@ export async function exportMaterialToWord(options: ExportOptions): Promise<void
       [
         ['Institución', institution || 'Institución Educativa'],
         ['Docente', teacherName || 'Docente'],
-        ['Asignatura', config.subject],
+        ['Asignatura / Especialidad', config.subject],
         ['Tema', config.topic],
         ['Nivel educativo', config.level],
         ['Edad / Grupo', `${config.studentAge || 'Acorde al nivel'} · ${config.studentCount} estudiantes`],
@@ -350,7 +350,7 @@ export async function exportMaterialToWord(options: ExportOptions): Promise<void
         spacing: { after: 60 },
         children: [
           new TextRun({
-            text: `QR Calificador Docente (${qrCodeToken || 'AULALISTA IA'}) · Uso exclusivo del profesor · Sin respuestas ni datos privados`,
+            text: `QR Calificador Docente (${qrCodeToken || 'AULALISTA'}) · Uso exclusivo del profesor · Sin respuestas ni datos privados`,
             size: 16,
             color: '64748B',
             font: 'Calibri',
@@ -618,7 +618,7 @@ export async function exportMaterialToPdf(options: ExportOptions): Promise<void>
     body: [
       ['Institución', institution || 'Institución Educativa'],
       ['Docente', teacherName || 'Docente'],
-      ['Asignatura', config.subject],
+      ['Asignatura / Especialidad', config.subject],
       ['Tema', config.topic],
       ['Nivel educativo', config.level],
       ['Grupo', `${config.studentAge || 'Acorde al nivel'} · ${config.studentCount} estudiantes`],
@@ -647,7 +647,7 @@ export async function exportMaterialToPdf(options: ExportOptions): Promise<void>
     pdf.setFontSize(8.5);
     pdf.setTextColor(71, 85, 105);
     pdf.text(
-      `Identificador de evaluación: ${qrCodeToken || 'AULALISTA IA'}`,
+      `Identificador de evaluación: ${qrCodeToken || 'AULALISTA'}`,
       margin + 4,
       qrY + 13
     );
