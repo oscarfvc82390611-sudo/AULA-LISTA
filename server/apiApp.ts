@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
-import { buildModulePrompt, getSchemaForModule, gradingSchema } from './aiSchemas.ts';
+import { buildModulePrompt, getSchemaForModule, gradingSchema } from './aiSchemas';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
