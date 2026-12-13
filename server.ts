@@ -588,10 +588,16 @@ function validateTeacherSecretFormat(secret: string, mode: 'pin' | 'password'): 
   return null;
 }
 
+const PBKDF2_PREFIX = 'pbkdf2$';
+const PBKDF2_ITERATIONS = 210000;
+const PBKDF2_KEYLEN = 32;
+
 function hashTeacherSecret(secret: string): { pinHash: string; pinSalt: string } {
   const pinSalt = crypto.randomBytes(16).toString('hex');
-  const pinHash = crypto.scryptSync(secret, pinSalt, 64).toString('hex');
-  return { pinHash, pinSalt };
+  const derivedHex = crypto
+    .pbkdf2Sync(secret, pinSalt, PBKDF2_ITERATIONS, PBKDF2_KEYLEN, 'sha256')
+    .toString('hex');
+  return { pinHash: `${PBKDF2_PREFIX}${derivedHex}`, pinSalt };
 }
 
 function verifyTeacherSecret(secret: string, salt: string, expectedHash: string): boolean {
@@ -599,6 +605,14 @@ function verifyTeacherSecret(secret: string, salt: string, expectedHash: string)
     if (!salt || !expectedHash || salt.length < 32 || expectedHash.length < 64) {
       return false;
     }
+    if (expectedHash.startsWith(PBKDF2_PREFIX)) {
+      const expectedHex = expectedHash.slice(PBKDF2_PREFIX.length);
+      const derived = crypto.pbkdf2Sync(secret, salt, PBKDF2_ITERATIONS, PBKDF2_KEYLEN, 'sha256');
+      const expected = Buffer.from(expectedHex, 'hex');
+      if (derived.length !== expected.length) return false;
+      return crypto.timingSafeEqual(derived, expected);
+    }
+    // Legacy scrypt format backward compatibility
     const derived = crypto.scryptSync(secret, salt, 64);
     const expected = Buffer.from(expectedHash, 'hex');
     if (derived.length !== expected.length) return false;
