@@ -329,7 +329,7 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
       return [
         formatLicenseDate(lic),
         lic.code,
-        lic.type === 'lifetime' ? 'Licencia Vitalicia' : 'Paquete Extra',
+        lic.type === 'lifetime' ? 'Plan Mensual' : 'Paquete Extra',
         lic.type === 'lifetime' ? `${lic.monthlyLimit}/mes` : `+${lic.bonusCredits}`,
         lic.buyerName || '',
         lic.assignedToEmail || lic.reservedEmail || '',
@@ -348,7 +348,7 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `AULALISTA_IA_Ventas_${currentMonthKey}.csv`;
+    a.download = `AULALISTA_Ventas_${currentMonthKey}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -378,7 +378,7 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
 
             <p className="text-xs text-slate-600 leading-relaxed">
               Compártelo con docentes interesados para que prueben AULALISTA con{' '}
-              <strong>{systemConfig.trialLimit} generaciones gratis</strong> (1 sola vez por cuenta). Al terminar los 15 créditos, la app les ofrece comprar tu licencia vitalicia.
+              <strong>{systemConfig.trialLimit} generaciones gratis</strong> (1 sola vez por cuenta). Al terminar los 15 créditos, la app les ofrece activar tu Plan Mensual Docente.
             </p>
 
             <div className="p-3 rounded-xl bg-[#F7F9FC] border border-slate-200 font-mono text-xs text-[#0B1F3A] break-all">
@@ -436,25 +436,25 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
           </div>
         </div>
 
-        {/* Link 2: Official Sales Link (200 credits/month · $90.000 COP lifetime) */}
+        {/* Link 2: Official Sales Link (200 credits/month · $20.000 COP/mes) */}
         <div className="bg-[#0B1F3A] text-white border border-[#0B1F3A] rounded-2xl p-6 border-b-2 border-b-[#C89B3C] flex flex-col justify-between space-y-4">
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
               <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#DFB75B]">
                 <KeyRound className="w-4 h-4" />
                 <span>
-                  Link Oficial 2 · Venta Vitalicia ({systemConfig.lifetimeMonthlyLimit} créditos/mes)
+                  Link Oficial 2 · Plan Mensual ({systemConfig.lifetimeMonthlyLimit} créditos/mes)
                 </span>
               </span>
               <span className="font-mono text-xs font-bold text-[#06B6D4]">
-                {formatCop(systemConfig.lifetimePriceCop)}
+                {formatCop(systemConfig.lifetimePriceCop)}/mes
               </span>
             </div>
 
             <p className="text-xs text-blue-100 leading-relaxed">
-              Enlace comercial oficial de compra y activación. Quien abra este link verá el plan de{' '}
+              Enlace comercial oficial de suscripción y activación. Quien abra este link verá el{' '}
               <strong>
-                pago único {formatCop(systemConfig.lifetimePriceCop)} COP ({systemConfig.lifetimeMonthlyLimit} generaciones/mes renovables)
+                Plan Mensual Docente de {formatCop(systemConfig.lifetimePriceCop)} COP/mes ({systemConfig.lifetimeMonthlyLimit} generaciones/mes)
               </strong>{' '}
               y deberá ingresar su código personal entregado por ti.
             </p>
@@ -480,9 +480,9 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
 
             <a
               href={buildWhatsAppLink(
-                `¡Hola! Conoce AULALISTA — Tu aliado inteligente para enseñar mejor. Licencia Vitalicia Personal por un solo pago de ${formatCop(
+                `¡Hola! Conoce AULALISTA — Tu aliado inteligente para enseñar mejor. Plan Mensual Docente por solo ${formatCop(
                   systemConfig.lifetimePriceCop
-                )} COP (incluye ${systemConfig.lifetimeMonthlyLimit} generaciones mensuales renovables gratis cada mes, exportación Word/PDF y Calificador QR). Ingresa aquí: ${officialSalesUrl}`
+                )} COP/mes (incluye ${systemConfig.lifetimeMonthlyLimit} generaciones mensuales, boletines QR individuales, exportación Word/PDF y Calificador QR). Ingresa aquí: ${officialSalesUrl}`
               )}
               target="_blank"
               rel="noopener noreferrer"
@@ -510,11 +510,11 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
           </p>
         </div>
         <div className="bg-white border border-slate-200 rounded-2xl p-5">
-          <p className="text-xs text-slate-500">Licencias vendidas</p>
+          <p className="text-xs text-slate-500">Planes vendidos</p>
           <p className="font-mono tabular-nums text-xl sm:text-2xl font-bold text-[#1D63FF] mt-1">
             {financialStats.lifetimeSold}{' '}
             <span className="text-xs font-sans font-normal text-slate-500">
-              vital. · {financialStats.packsSold} paq.
+              mens. · {financialStats.packsSold} paq.
             </span>
           </p>
         </div>
@@ -608,7 +608,7 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
               onChange={(e) => handleSaleTypeChange(e.target.value as LicenseType)}
               className="w-full px-3 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm"
             >
-              <option value="lifetime">Licencia Vitalicia (Pago único)</option>
+              <option value="lifetime">Plan Mensual Docente (Suscripción mensual)</option>
               <option value="pack">Paquete Adicional IA</option>
             </select>
           </div>
@@ -722,11 +722,11 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
               <a
                 href={buildDirectPhoneWhatsApp(
                   lastCreatedSale.buyerPhone,
-                  `¡Hola ${lastCreatedSale.buyerName || ''}! Gracias por adquirir tu Licencia Vitalicia Personal de AULALISTA (${formatCop(
+                  `¡Hola ${lastCreatedSale.buyerName || ''}! Gracias por activar tu Plan Mensual Docente de AULALISTA (${formatCop(
                     lastCreatedSale.priceCop
-                  )} COP pago único · ${
+                  )} COP/mes · ${
                     lastCreatedSale.type === 'lifetime'
-                      ? `${lastCreatedSale.monthlyLimit} créditos mensuales renovables gratis cada mes`
+                      ? `${lastCreatedSale.monthlyLimit} créditos mensuales`
                       : `+${lastCreatedSale.bonusCredits} créditos adicionales`
                   }).\n\nTu código personal e intransferible es: ${
                     lastCreatedSale.code
@@ -858,7 +858,7 @@ export const AdminSalesControl: React.FC<AdminSalesControlProps> = ({
                         </p>
                         <p className="text-[11px] text-slate-500">
                           {lic.type === 'lifetime'
-                            ? `Vitalicia · ${lic.monthlyLimit}/mes`
+                            ? `Plan Mensual · ${lic.monthlyLimit}/mes`
                             : `Paquete · +${lic.bonusCredits}`}
                           {' · '}
                           {lic.paymentMethod || 'Nequi'}

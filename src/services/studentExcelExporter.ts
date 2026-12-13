@@ -155,11 +155,28 @@ function styleTableHeaderRow(row: ExcelJS.Row, colCount: number, bgArgb = COLORS
   }
 }
 
+function estimateRowHeight(textsWithWidths: { text: string; width: number }[], minHeight = 22): number {
+  let maxLines = 1;
+  for (const item of textsWithWidths) {
+    const clean = String(item.text || '');
+    if (!clean) continue;
+    const charsPerLine = Math.max(10, Math.floor(item.width * 0.92));
+    const segments = clean.split('\n');
+    let lines = 0;
+    for (const seg of segments) {
+      lines += Math.max(1, Math.ceil(seg.length / charsPerLine));
+    }
+    if (lines > maxLines) maxLines = lines;
+  }
+  return Math.max(minHeight, maxLines * 15 + 8);
+}
+
 function styleDataRow(
   row: ExcelJS.Row,
   colCount: number,
   rowIndexInTable: number,
-  leftAlignCols: number[] = []
+  leftAlignCols: number[] = [],
+  justifyAlignCols: number[] = []
 ) {
   row.height = 22;
   const bg = rowIndexInTable % 2 === 1 ? COLORS.zebra : COLORS.white;
@@ -169,7 +186,11 @@ function styleDataRow(
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: bg } };
     cell.alignment = {
       vertical: 'middle',
-      horizontal: leftAlignCols.includes(c) ? 'left' : 'center',
+      horizontal: justifyAlignCols.includes(c)
+        ? 'justify'
+        : leftAlignCols.includes(c)
+          ? 'left'
+          : 'center',
       wrapText: true,
     };
     cell.border = THIN_BORDER;
@@ -179,7 +200,8 @@ function styleDataRow(
 function configurePrintSheet(
   sheet: ExcelJS.Worksheet,
   orientation: 'portrait' | 'landscape',
-  freezeRow?: number
+  freezeRow?: number,
+  printTitlesRow?: string
 ) {
   sheet.views = [
     freezeRow
@@ -192,6 +214,8 @@ function configurePrintSheet(
     fitToPage: true,
     fitToWidth: 1,
     fitToHeight: 0,
+    horizontalCentered: true,
+    printTitlesRow,
     margins: {
       left: 0.4,
       right: 0.4,
@@ -409,15 +433,16 @@ export async function exportStudentReportToExcel(params: {
   if (student.notes) {
     wsSummary.mergeCells(r, 1, r, 4);
     const noteRow = wsSummary.getRow(r);
-    noteRow.height = 34;
-    noteRow.getCell(1).value = `Observación general: ${student.notes}`;
+    const noteText = `Observación general: ${student.notes}`;
+    noteRow.height = estimateRowHeight([{ text: noteText, width: 108 }], 32);
+    noteRow.getCell(1).value = noteText;
     noteRow.getCell(1).font = { name: 'Calibri', size: 10, color: { argb: COLORS.amberText } };
     noteRow.getCell(1).fill = {
       type: 'pattern',
       pattern: 'solid',
       fgColor: { argb: COLORS.goldSoft },
     };
-    noteRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'left', wrapText: true };
+    noteRow.getCell(1).alignment = { vertical: 'middle', horizontal: 'justify', wrapText: true };
     noteRow.getCell(1).border = THIN_BORDER;
     r += 2;
   }
@@ -470,7 +495,14 @@ export async function exportStudentReportToExcel(params: {
       g.score,
       g.comment || '—',
     ];
-    styleDataRow(row, 7, idx, [4, 7]);
+    styleDataRow(row, 7, idx, [4], [7]);
+    row.height = estimateRowHeight(
+      [
+        { text: g.title, width: 34 },
+        { text: g.comment || '', width: 36 },
+      ],
+      22
+    );
     if (g.weight > 0) row.getCell(5).numFmt = '0%';
     row.getCell(6).numFmt = '0.00';
     const failing = g.score < course.passingGrade;
@@ -501,7 +533,7 @@ export async function exportStudentReportToExcel(params: {
       to: { row: gStart + filteredGrades.length, column: 7 },
     };
   }
-  configurePrintSheet(wsGrades, 'landscape', gStart);
+  configurePrintSheet(wsGrades, 'landscape', gStart, `${gStart}:${gStart}`);
 
   // ---------- SHEET 3: ASISTENCIA ----------
   const wsAtt = wb.addWorksheet('Asistencia', {
@@ -521,12 +553,13 @@ export async function exportStudentReportToExcel(params: {
   (student.attendance || []).forEach((a, idx) => {
     const row = wsAtt.getRow(aStart + 1 + idx);
     row.values = [a.date, ATTENDANCE_STATUS_LABELS[a.status], a.note || '—'];
-    styleDataRow(row, 3, idx, [3]);
+    styleDataRow(row, 3, idx, [], [3]);
+    row.height = estimateRowHeight([{ text: a.note || '', width: 48 }], 22);
     const pal = attendancePalette(a.status);
     row.getCell(2).font = { name: 'Calibri', size: 10, bold: true, color: { argb: pal.fg } };
     row.getCell(2).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: pal.bg } };
   });
-  configurePrintSheet(wsAtt, 'portrait', aStart);
+  configurePrintSheet(wsAtt, 'portrait', aStart, `${aStart}:${aStart}`);
 
   // ---------- SHEET 4: OBSERVADOR ----------
   const wsObs = wb.addWorksheet('Observador', {
@@ -546,10 +579,10 @@ export async function exportStudentReportToExcel(params: {
   (student.observations || []).forEach((o, idx) => {
     const row = wsObs.getRow(oStart + 1 + idx);
     row.values = [o.date, OBSERVATION_TYPE_LABELS[o.type], o.text];
-    styleDataRow(row, 3, idx, [3]);
-    row.height = 28;
+    styleDataRow(row, 3, idx, [], [3]);
+    row.height = estimateRowHeight([{ text: o.text, width: 58 }], 28);
   });
-  configurePrintSheet(wsObs, 'portrait', oStart);
+  configurePrintSheet(wsObs, 'portrait', oStart, `${oStart}:${oStart}`);
 
   const rawBuffer = await wb.xlsx.writeBuffer();
   triggerExcelDownload(
@@ -718,7 +751,7 @@ export async function exportCourseReportToExcel(params: {
       to: { row: tableHeaderRowIdx + stats.summaries.length, column: 14 },
     };
   }
-  configurePrintSheet(wsSummary, 'landscape', tableHeaderRowIdx);
+  configurePrintSheet(wsSummary, 'landscape', tableHeaderRowIdx, `${tableHeaderRowIdx}:${tableHeaderRowIdx}`);
 
   // ---------- SHEET 2: DETALLE DE NOTAS ----------
   const wsGrades = wb.addWorksheet('Detalle de Notas', {
@@ -762,7 +795,14 @@ export async function exportCourseReportToExcel(params: {
         g.score,
         g.comment || '—',
       ];
-      styleDataRow(row, 8, gRowIdx, [1, 5, 8]);
+      styleDataRow(row, 8, gRowIdx, [1, 5], [8]);
+      row.height = estimateRowHeight(
+        [
+          { text: g.title, width: 32 },
+          { text: g.comment || '', width: 34 },
+        ],
+        22
+      );
       if (g.weight > 0) row.getCell(6).numFmt = '0%';
       row.getCell(7).numFmt = '0.00';
       const failing = g.score < course.passingGrade;
@@ -786,7 +826,7 @@ export async function exportCourseReportToExcel(params: {
       to: { row: gStart + gRowIdx, column: 8 },
     };
   }
-  configurePrintSheet(wsGrades, 'landscape', gStart);
+  configurePrintSheet(wsGrades, 'landscape', gStart, `${gStart}:${gStart}`);
 
   // ---------- SHEET 3: ASISTENCIA ----------
   const wsAtt = wb.addWorksheet('Asistencia', {
@@ -808,7 +848,8 @@ export async function exportCourseReportToExcel(params: {
     for (const a of s.attendance || []) {
       const row = wsAtt.getRow(aStart + 1 + aRowIdx);
       row.values = [s.fullName, a.date, ATTENDANCE_STATUS_LABELS[a.status], a.note || '—'];
-      styleDataRow(row, 4, aRowIdx, [1, 4]);
+      styleDataRow(row, 4, aRowIdx, [1], [4]);
+      row.height = estimateRowHeight([{ text: a.note || '', width: 42 }], 22);
       const pal = attendancePalette(a.status);
       row.getCell(3).font = { name: 'Calibri', size: 10, bold: true, color: { argb: pal.fg } };
       row.getCell(3).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: pal.bg } };
@@ -821,7 +862,7 @@ export async function exportCourseReportToExcel(params: {
       to: { row: aStart + aRowIdx, column: 4 },
     };
   }
-  configurePrintSheet(wsAtt, 'landscape', aStart);
+  configurePrintSheet(wsAtt, 'landscape', aStart, `${aStart}:${aStart}`);
 
   // ---------- SHEET 4: ACUDIENTES Y CUMPLEAÑOS ----------
   const wsDir = wb.addWorksheet('Acudientes y Cumpleaños', {
@@ -880,7 +921,8 @@ export async function exportCourseReportToExcel(params: {
       item.student.guardianEmail || '—',
       item.student.notes || '—',
     ];
-    styleDataRow(row, 12, idx, [1, 6, 8, 11, 12]);
+    styleDataRow(row, 12, idx, [1, 6, 8, 11], [12]);
+    row.height = estimateRowHeight([{ text: item.student.notes || '', width: 32 }], 22);
     row.getCell(1).font = { name: 'Calibri', size: 10, bold: true, color: { argb: COLORS.navy } };
     if (item.birthday.isWithin15Days) {
       row.getCell(5).font = { name: 'Calibri', size: 10, bold: true, color: { argb: COLORS.amberText } };
@@ -894,7 +936,7 @@ export async function exportCourseReportToExcel(params: {
       to: { row: dStart + stats.summaries.length, column: 12 },
     };
   }
-  configurePrintSheet(wsDir, 'landscape', dStart);
+  configurePrintSheet(wsDir, 'landscape', dStart, `${dStart}:${dStart}`);
 
   const rawBuffer = await wb.xlsx.writeBuffer();
   triggerExcelDownload(

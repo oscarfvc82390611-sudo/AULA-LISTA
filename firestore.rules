@@ -1029,5 +1029,76 @@ service cloud.firestore {
         && isSignedIn()
         && existing().ownerId == request.auth.uid;
     }
+
+    // ============================================================
+    // 16. /adminClients/{clientId} — Strictly Admin-Only Client Subscription Database
+    // PII & Payment History Strictly Isolated to Verified Administrators
+    // ============================================================
+
+    function isValidPaidMonthsList(listVal) {
+      return listVal is list
+        && listVal.size() <= 60
+        && (
+          listVal.size() == 0
+          || (
+            listVal[0] is string
+            && listVal[0].size() == 7
+            && listVal[0].matches('^20[2-9][0-9]-(0[1-9]|1[0-2])$')
+          )
+        );
+    }
+
+    function isValidAdminClient(data, expectedId) {
+      return data.keys().hasAll([
+          'id', 'linkedUid', 'fullName', 'email', 'phone', 'institution',
+          'active', 'monthlyFeeCop', 'paymentMethod', 'paidMonths', 'notes',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id', 'linkedUid', 'fullName', 'email', 'phone', 'institution',
+          'active', 'monthlyFeeCop', 'paymentMethod', 'paidMonths', 'notes',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.id) && data.id == expectedId
+        && isValidString(data.linkedUid, 0, 128)
+        && isValidString(data.fullName, 1, 140)
+        && isValidString(data.email, 0, 200)
+        && isValidString(data.phone, 0, 40)
+        && isValidString(data.institution, 0, 160)
+        && data.active is bool
+        && data.monthlyFeeCop is int && data.monthlyFeeCop >= 0 && data.monthlyFeeCop <= 50000000
+        && data.paymentMethod in ['Nequi', 'Daviplata', 'Bancolombia', 'Efectivo', 'Transferencia', 'Otro']
+        && isValidPaidMonthsList(data.paidMonths)
+        && isValidString(data.notes, 0, 500)
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /adminClients/{clientId} {
+      allow get: if isValidId(clientId) && isAdmin();
+      allow list: if isAdmin();
+
+      allow create: if isValidId(clientId)
+        && isAdmin()
+        && isValidAdminClient(incoming(), clientId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(clientId)
+        && isAdmin()
+        && isValidAdminClient(incoming(), clientId)
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'linkedUid', 'fullName', 'email', 'phone', 'institution',
+          'active', 'monthlyFeeCop', 'paymentMethod', 'paidMonths', 'notes', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(clientId) && isAdmin();
+    }
   }
 }

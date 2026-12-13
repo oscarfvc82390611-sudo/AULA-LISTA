@@ -8,6 +8,7 @@ import {
   GraduationCap,
   KeyRound,
   MessageSquare,
+  Palette,
   Phone,
   Presentation,
   ShieldCheck,
@@ -25,14 +26,18 @@ import {
   formatCop,
   IMAGES,
 } from '../constants/education';
+import { getThemeById, type AppThemeId } from '../constants/themes';
 import { AulaListaLogo } from './AulaListaLogo';
 import { PWAInstallButton } from './PWAInstallButton';
+import { ThemeGalleryGrid } from './ThemeBackdropPicker';
 
 interface LandingViewProps {
   onSignIn: () => Promise<void>;
   authError: string | null;
   entryPlan?: 'prueba' | 'licencia' | null;
   prefilledLicenseCode?: string | null;
+  selectedThemeId: AppThemeId;
+  onSelectTheme: (id: AppThemeId) => void;
 }
 
 export const LandingView: React.FC<LandingViewProps> = ({
@@ -40,8 +45,11 @@ export const LandingView: React.FC<LandingViewProps> = ({
   authError,
   entryPlan,
   prefilledLicenseCode,
+  selectedThemeId,
+  onSelectTheme,
 }) => {
   const [signingIn, setSigningIn] = useState(false);
+  const activeTheme = getThemeById(selectedThemeId);
 
   const handleLogin = async () => {
     setSigningIn(true);
@@ -69,7 +77,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
               Asignaturas
             </a>
             <a href="#licencia" className="hover:text-[#0B1F3A] transition-colors whitespace-nowrap shrink-0">
-              Licencia vitalicia
+              Plan mensual
             </a>
             <a href="#contacto" className="hover:text-[#0B1F3A] transition-colors whitespace-nowrap shrink-0">
               Contacto
@@ -81,7 +89,8 @@ export const LandingView: React.FC<LandingViewProps> = ({
               type="button"
               onClick={handleLogin}
               disabled={signingIn}
-              className="px-4 py-2 rounded-xl bg-[#1D63FF] text-white text-sm font-semibold hover:bg-[#154ED6] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              style={{ backgroundColor: activeTheme.accentBg }}
+              className="px-4 py-2 rounded-xl text-white text-sm font-semibold hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap shrink-0 cursor-pointer"
             >
               {signingIn ? 'Ingresando...' : 'Iniciar sesión'}
             </button>
@@ -90,31 +99,50 @@ export const LandingView: React.FC<LandingViewProps> = ({
       </header>
 
       <main className="flex-1">
-        {/* Hero Split Section */}
-        <section id="inicio" className="bg-white border-b border-slate-200">
-          <div className="max-w-7xl mx-auto px-5 sm:px-8 py-14 lg:py-20">
+        {/* Hero Section with Full-Bleed Live Photographic Background */}
+        <section
+          id="inicio"
+          style={{ backgroundColor: activeTheme.sidebarBg }}
+          className="relative overflow-hidden border-b border-slate-200 text-white"
+        >
+          {activeTheme.imageUrl && (
+            <img
+              src={activeTheme.imageUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="absolute inset-0 w-full h-full object-cover pointer-events-none transition-all duration-500"
+            />
+          )}
+          <div
+            className={`absolute inset-0 bg-gradient-to-br ${activeTheme.heroScrimClass} pointer-events-none`}
+          />
+
+          <div className="relative z-10 max-w-7xl mx-auto px-5 sm:px-8 py-14 lg:py-20">
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-stretch">
-              <div className="lg:col-span-6 flex flex-col justify-center">
-                <p className="text-sm font-semibold text-[#0891B2] mb-3">
+              <div className="lg:col-span-7 flex flex-col justify-center">
+                <p
+                  style={{ color: activeTheme.goldText }}
+                  className="text-sm font-semibold mb-3 tracking-wide"
+                >
                   {BRAND_NAME} · {BRAND_SLOGAN}
                 </p>
-                <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-[#0B1F3A] leading-[1.1] max-w-xl">
+                <h1 className="font-display text-4xl sm:text-5xl font-bold tracking-tight text-white leading-[1.1] max-w-2xl">
                   Prepara clases, talleres y evaluaciones en minutos para cualquier materia.
                 </h1>
-                <p className="mt-5 text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl">
+                <p className="mt-5 text-base sm:text-lg text-slate-100/90 leading-relaxed max-w-xl">
                   Plataforma educativa profesional con inteligencia artificial diseñada para profesores,
-                  docentes particulares, colegios, universidades y academias. Exporta en Word y PDF con
-                  portadas, tablas y solucionarios listos para imprimir.
+                  docentes particulares, colegios, universidades y academias. Exporta en Word, PDF y Excel,
+                  califica con QR y entrega boletines individuales.
                 </p>
 
                 {entryPlan === 'prueba' && (
-                  <div className="mt-5 p-4 rounded-xl bg-cyan-50 border border-cyan-200 text-sm text-[#0B1F3A] flex items-start gap-3">
-                    <Sparkles className="w-5 h-5 text-[#0891B2] shrink-0 mt-0.5" />
+                  <div className="mt-5 p-4 rounded-xl bg-white/12 backdrop-blur border border-white/25 text-sm text-white flex items-start gap-3">
+                    <Sparkles className="w-5 h-5 text-[#F2D27A] shrink-0 mt-0.5" />
                     <div>
                       <p className="font-bold">
                         Invitación Oficial · Prueba Gratuita ({DEFAULT_SYSTEM_CONFIG.trialLimit} créditos IA)
                       </p>
-                      <p className="text-xs text-slate-700 mt-0.5 leading-relaxed">
+                      <p className="text-xs text-slate-100/90 mt-0.5 leading-relaxed">
                         Inicia sesión con tu cuenta Google para activar tus {DEFAULT_SYSTEM_CONFIG.trialLimit} generaciones gratuitas y probar todos los módulos.
                       </p>
                     </div>
@@ -122,25 +150,25 @@ export const LandingView: React.FC<LandingViewProps> = ({
                 )}
 
                 {entryPlan === 'licencia' && (
-                  <div className="mt-5 p-4 rounded-xl bg-blue-50 border border-blue-200 text-sm text-[#0B1F3A] flex items-start gap-3">
-                    <KeyRound className="w-5 h-5 text-[#1D63FF] shrink-0 mt-0.5" />
+                  <div className="mt-5 p-4 rounded-xl bg-white/12 backdrop-blur border border-white/25 text-sm text-white flex items-start gap-3">
+                    <KeyRound className="w-5 h-5 text-[#F2D27A] shrink-0 mt-0.5" />
                     <div>
                       <p className="font-bold">
                         {prefilledLicenseCode
-                          ? 'Tu código personal de Licencia Vitalicia está listo'
-                          : `Licencia Vitalicia Personal · ${formatCop(DEFAULT_SYSTEM_CONFIG.lifetimePriceCop)} COP (pago único)`}
+                          ? 'Tu código personal de Suscripción Mensual está listo'
+                          : `Plan Mensual Docente · ${formatCop(DEFAULT_SYSTEM_CONFIG.lifetimePriceCop)} COP / mes`}
                       </p>
-                      <p className="text-xs text-slate-700 mt-0.5 leading-relaxed">
+                      <p className="text-xs text-slate-100/90 mt-0.5 leading-relaxed">
                         {prefilledLicenseCode
-                          ? `Inicia sesión con Google para activar el código ${prefilledLicenseCode} y disfrutar ${DEFAULT_SYSTEM_CONFIG.lifetimeMonthlyLimit} generaciones mensuales renovables gratis.`
-                          : `Un solo pago de por vida con ${DEFAULT_SYSTEM_CONFIG.lifetimeMonthlyLimit} créditos mensuales renovables automáticamente el día 1 de cada mes. Inicia sesión con Google para activar tu código.`}
+                          ? `Inicia sesión con Google para activar el código ${prefilledLicenseCode} y disfrutar ${DEFAULT_SYSTEM_CONFIG.lifetimeMonthlyLimit} generaciones mensuales con IA.`
+                          : `Suscripción mensual accesible con ${DEFAULT_SYSTEM_CONFIG.lifetimeMonthlyLimit} generaciones con IA al mes, estudiantes ilimitados y boletines QR. Inicia sesión con Google para activar tu código.`}
                       </p>
                     </div>
                   </div>
                 )}
 
                 {authError && (
-                  <div className="mt-5 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700">
+                  <div className="mt-5 p-3.5 rounded-xl bg-red-500/20 border border-red-300/40 text-sm text-red-100">
                     {authError}
                   </div>
                 )}
@@ -150,7 +178,8 @@ export const LandingView: React.FC<LandingViewProps> = ({
                     type="button"
                     onClick={handleLogin}
                     disabled={signingIn}
-                    className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl bg-[#1D63FF] text-white text-sm font-semibold hover:bg-[#154ED6] disabled:opacity-60 transition-colors whitespace-nowrap cursor-pointer"
+                    style={{ backgroundColor: activeTheme.accentBg }}
+                    className="inline-flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-xl text-white text-sm font-semibold hover:opacity-90 disabled:opacity-60 transition-opacity whitespace-nowrap cursor-pointer shadow-lg"
                   >
                     <span>
                       {signingIn
@@ -158,45 +187,87 @@ export const LandingView: React.FC<LandingViewProps> = ({
                         : entryPlan === 'prueba'
                         ? `Activar ${DEFAULT_SYSTEM_CONFIG.trialLimit} créditos gratis con Google`
                         : entryPlan === 'licencia'
-                        ? 'Ingresar con Google y activar licencia'
+                        ? 'Ingresar con Google y activar plan'
                         : 'Comenzar con Google'}
                     </span>
                     <ArrowRight className="w-4 h-4 shrink-0" />
                   </button>
-                  <PWAInstallButton variant="outline" />
+                  <PWAInstallButton variant="sidebar" />
                 </div>
 
-                <div className="mt-8 pt-6 border-t border-slate-200 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-500">
+                <div className="mt-8 pt-6 border-t border-white/20 flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-slate-200">
                   <span>Todas las materias</span>
                   <span aria-hidden="true">·</span>
-                  <span>Un solo pago de por vida</span>
+                  <span>Solo {formatCop(DEFAULT_SYSTEM_CONFIG.lifetimePriceCop)} COP / mes</span>
                   <span aria-hidden="true">·</span>
-                  <span>Biblioteca privada en la nube</span>
+                  <span>Boletines individuales con QR</span>
                   <span aria-hidden="true">·</span>
-                  <span>Exportación Word y PDF</span>
+                  <span>Word, PDF y Excel</span>
                 </div>
               </div>
 
-              <div className="lg:col-span-6">
-                <div className="relative h-full min-h-[300px] lg:min-h-[440px] rounded-2xl overflow-hidden border border-slate-200 bg-[#0B1F3A]">
-                  <img
-                    src={IMAGES.heroClassroom}
-                    alt="Espacio moderno de preparación docente con AULALISTA"
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                  />
-                  <div className="absolute inset-0 bg-gradient-to-t from-[#0B1F3A]/85 via-[#0B1F3A]/20 to-transparent" />
-                  <div className="absolute bottom-0 left-0 right-0 p-6 sm:p-8 text-white">
-                    <p className="text-xs font-medium text-[#DFB75B]">
-                      Colombia y Latinoamérica · Todos los niveles educativos
-                    </p>
-                    <p className="mt-1.5 text-lg sm:text-xl font-display font-semibold leading-snug">
-                      De educación inicial a formación universitaria y técnica, en un solo espacio docente.
-                    </p>
+              <div className="lg:col-span-5 flex items-center">
+                <div className="w-full rounded-2xl bg-white/12 backdrop-blur-md border border-white/20 p-6 sm:p-7 space-y-5 shadow-2xl">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      style={{ color: activeTheme.goldText }}
+                      className="text-xs font-bold uppercase tracking-wider"
+                    >
+                      Plan Mensual Docente
+                    </span>
+                    <span className="text-xs text-white/80">Sin contratos forzosos</span>
+                  </div>
+                  <div className="flex items-baseline gap-2">
+                    <span className="font-mono tabular-nums text-4xl font-extrabold text-white">
+                      {formatCop(DEFAULT_SYSTEM_CONFIG.lifetimePriceCop)}
+                    </span>
+                    <span className="text-sm text-slate-200">COP / mes</span>
+                  </div>
+                  <ul className="space-y-2.5 text-sm text-slate-100">
+                    <li className="flex items-start gap-2">
+                      <Check className="w-4 h-4 text-[#F2D27A] shrink-0 mt-0.5" />
+                      <span>{DEFAULT_SYSTEM_CONFIG.lifetimeMonthlyLimit} generaciones IA al mes (clases, talleres, exámenes, guías)</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <Check className="w-4 h-4 text-[#F2D27A] shrink-0 mt-0.5" />
+                      <span>Gestión de estudiantes, notas, asistencia y boletín QR individual ilimitado</span>
+                    </li>
+                    <li className="flex items-start gap-2">
+                      <Check className="w-4 h-4 text-[#F2D27A] shrink-0 mt-0.5" />
+                      <span>Actualizaciones automáticas en celular y computador</span>
+                    </li>
+                  </ul>
+                  <div className="pt-3 border-t border-white/15 text-xs text-slate-200">
+                    Estilo activo: <strong className="text-white">{activeTheme.name}</strong>
                   </div>
                 </div>
               </div>
             </div>
+          </div>
+        </section>
+
+        {/* Live Photo-Background & Color Style Preview Bar */}
+        <section id="estilos" className="bg-white border-b border-slate-200">
+          <div className="max-w-7xl mx-auto px-5 sm:px-8 py-10">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-5">
+              <div>
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#1D63FF] mb-1">
+                  <Palette className="w-4 h-4" />
+                  <span>Personalización visual en vivo</span>
+                </div>
+                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#0B1F3A]">
+                  Elige el fondo y color que más te guste para AULALISTA
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
+                  Toca cualquier fotografía para ver al instante cómo cambia el fondo, la barra y los colores de toda la plataforma.
+                </p>
+              </div>
+            </div>
+            <ThemeGalleryGrid
+              selectedThemeId={selectedThemeId}
+              onSelectTheme={onSelectTheme}
+              compact
+            />
           </div>
         </section>
 
@@ -307,34 +378,40 @@ export const LandingView: React.FC<LandingViewProps> = ({
           </div>
         </section>
 
-        {/* Commercial Lifetime Model Section */}
+        {/* Commercial Monthly Subscription Section */}
         <section id="licencia" className="max-w-7xl mx-auto px-5 sm:px-8 py-16 lg:py-20">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-            <div className="lg:col-span-7 bg-[#0B1F3A] text-white rounded-2xl p-8 sm:p-10 flex flex-col justify-between relative overflow-hidden">
+            <div
+              style={{ backgroundColor: activeTheme.sidebarBg }}
+              className="lg:col-span-7 text-white rounded-2xl p-8 sm:p-10 flex flex-col justify-between relative overflow-hidden"
+            >
               <img
-                src={IMAGES.brandCover}
-                alt="Arte editorial de AULALISTA"
+                src={activeTheme.imageUrl || IMAGES.brandCover}
+                alt="Fondo editorial de AULALISTA"
                 referrerPolicy="no-referrer"
                 className="absolute inset-0 w-full h-full object-cover opacity-20 pointer-events-none"
               />
               <div className="relative z-10">
-                <p className="text-xs font-semibold text-[#DFB75B] mb-2">
-                  Modelo comercial sostenible y transparente
+                <p
+                  style={{ color: activeTheme.goldText }}
+                  className="text-xs font-semibold mb-2"
+                >
+                  Modelo mensual accesible y transparente
                 </p>
                 <h2 className="font-display text-3xl sm:text-4xl font-bold leading-tight">
-                  Un solo pago de por vida. Sin suscripciones mensuales obligatorias.
+                  Solo {formatCop(DEFAULT_SYSTEM_CONFIG.lifetimePriceCop)} COP al mes. Cancela o renueva cuando quieras.
                 </h2>
                 <p className="mt-4 text-sm sm:text-base text-slate-200 leading-relaxed max-w-xl">
-                  Adquiere tu licencia vitalicia con un código único vinculado a tu cuenta docente.
-                  Mantenemos límites claros y sostenibles de generación IA para garantizar calidad real y
-                  velocidad, con paquetes adicionales opcionales cuando necesites más capacidad.
+                  Activa tu suscripción mensual docente con un código único vinculado a tu cuenta.
+                  Incluye generaciones IA de alta calidad cada mes, control completo de estudiantes,
+                  calificador con QR y boletines individuales sin costo adicional.
                 </p>
 
                 <ul className="mt-7 space-y-3 text-sm text-slate-100">
                   {[
-                    `Licencia vitalicia personal de pago único (${formatCop(DEFAULT_SYSTEM_CONFIG.lifetimePriceCop)} COP)`,
-                    `Incluye ${DEFAULT_SYSTEM_CONFIG.lifetimeMonthlyLimit} generaciones mensuales con IA renovables gratis el día 1 de cada mes`,
-                    'Plantillas Inteligentes ilimitadas (0 créditos) y exportación ilimitada a Word (.docx) y PDF (.pdf)',
+                    `Suscripción Mensual Docente (${formatCop(DEFAULT_SYSTEM_CONFIG.lifetimePriceCop)} COP / mes)`,
+                    `Incluye ${DEFAULT_SYSTEM_CONFIG.lifetimeMonthlyLimit} generaciones con IA cada mes para clases, talleres, exámenes y guías`,
+                    'Mis Estudiantes y Notas, asistencia y boletines individuales con QR ilimitados (0 créditos IA)',
                     `Paquetes adicionales opcionales de +${DEFAULT_SYSTEM_CONFIG.defaultPackCredits} generaciones (${formatCop(DEFAULT_SYSTEM_CONFIG.packPriceCop)} COP)`,
                     'Cuenta privada personal (1 docente · 1 dispositivo activo) con respaldo en la nube',
                   ].map((benefit) => (
@@ -351,21 +428,22 @@ export const LandingView: React.FC<LandingViewProps> = ({
                   type="button"
                   onClick={handleLogin}
                   disabled={signingIn}
-                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-[#1D63FF] text-white text-sm font-semibold hover:bg-[#154ED6] transition-colors whitespace-nowrap cursor-pointer"
+                  style={{ backgroundColor: activeTheme.accentBg }}
+                  className="inline-flex items-center gap-2 px-5 py-3 rounded-xl text-white text-sm font-semibold hover:opacity-90 transition-opacity whitespace-nowrap cursor-pointer"
                 >
                   <Sparkles className="w-4 h-4" />
                   <span>Probar gratis ahora ({DEFAULT_SYSTEM_CONFIG.trialLimit} generaciones)</span>
                 </button>
                 <a
                   href={buildWhatsAppLink(
-                    'Hola, deseo información para adquirir la Licencia Vitalicia de pago único de AULALISTA.'
+                    `Hola, deseo información para activar el Plan Mensual Docente de AULALISTA (${formatCop(DEFAULT_SYSTEM_CONFIG.lifetimePriceCop)} COP/mes).`
                   )}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-2 px-5 py-3 rounded-xl bg-white/10 text-white border border-white/20 text-sm font-medium hover:bg-white/15 transition-colors whitespace-nowrap"
                 >
                   <KeyRound className="w-4 h-4 text-[#DFB75B]" />
-                  <span>Solicitar código de licencia</span>
+                  <span>Activar plan mensual</span>
                 </a>
               </div>
             </div>
@@ -381,7 +459,7 @@ export const LandingView: React.FC<LandingViewProps> = ({
                   Atención comercial directa en Colombia
                 </h3>
                 <p className="mt-3 text-sm text-slate-600 leading-relaxed">
-                  ¿Deseas activar tu licencia de por vida, adquirir licencias para tu colegio, universidad o
+                  ¿Deseas activar tu suscripción mensual, adquirir planes para tu colegio, universidad o
                   academia, o resolver una duda técnica? Comunícate directamente con nuestro equipo comercial.
                 </p>
 

@@ -32,7 +32,7 @@ export const SupportView: React.FC<SupportViewProps> = ({ profile, systemConfig 
           Contacto y Soporte
         </h1>
         <p className="text-sm text-slate-600 mt-1 max-w-2xl">
-          Comunícate directamente con el equipo comercial de {BRAND_NAME} en Colombia para adquirir licencias vitalicias, paquetes adicionales de generaciones o planes para instituciones educativas.
+          Comunícate directamente con el equipo comercial de {BRAND_NAME} en Colombia para adquirir tu plan mensual docente, paquetes adicionales de generaciones o planes para instituciones educativas.
         </p>
       </div>
 
@@ -96,16 +96,16 @@ export const SupportView: React.FC<SupportViewProps> = ({ profile, systemConfig 
           <div>
             <p className="text-xs font-semibold text-[#1D63FF]">Docentes individuales</p>
             <h3 className="font-display text-xl font-bold text-[#0B1F3A] mt-1">
-              Licencia Vitalicia · Pago Único
+              Plan Mensual Docente
             </h3>
             <p className="font-mono tabular-nums text-2xl font-bold text-[#0B1F3A] mt-3">
               {formatCop(systemConfig.lifetimePriceCop)}{' '}
-              <span className="text-xs font-sans font-normal text-slate-500">COP pago único</span>
+              <span className="text-xs font-sans font-normal text-slate-500">COP / mes</span>
             </p>
             <ul className="mt-5 space-y-2.5 text-sm text-slate-600">
               <li className="flex items-start gap-2">
                 <Check className="w-4 h-4 text-[#0891B2] mt-0.5 shrink-0" />
-                <span>Un solo pago — sin mensualidades ni cobros ocultos</span>
+                <span>Mensualidad accesible y transparente — renueva mes a mes sin permanencia obligatoria</span>
               </li>
               <li className="flex items-start gap-2">
                 <Check className="w-4 h-4 text-[#0891B2] mt-0.5 shrink-0" />
@@ -125,14 +125,14 @@ export const SupportView: React.FC<SupportViewProps> = ({ profile, systemConfig 
           </div>
           <a
             href={buildWhatsAppLink(
-              `Hola AULALISTA, deseo comprar la Licencia Vitalicia de pago único (${formatCop(systemConfig.lifetimePriceCop)} COP) para mi cuenta ${profile.email}.`
+              `Hola AULALISTA, deseo activar el Plan Mensual Docente (${formatCop(systemConfig.lifetimePriceCop)} COP/mes) para mi cuenta ${profile.email}.`
             )}
             target="_blank"
             rel="noopener noreferrer"
             className="mt-6 inline-flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl bg-[#1D63FF] text-white text-xs font-semibold hover:bg-[#154ED6] transition-colors"
           >
             <KeyRound className="w-3.5 h-3.5" />
-            <span>Solicitar licencia por WhatsApp</span>
+            <span>Solicitar plan mensual por WhatsApp</span>
           </a>
         </div>
 

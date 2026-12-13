@@ -52,11 +52,13 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
   const usedPct = totalQuota > 0 ? Math.min(100, Math.round((profile.aiUsedCount / totalQuota) * 100)) : 100;
   const nextRenewalDate =
     serverTime?.nextRenewalLabel || getNextRenewalDateLabel(serverTime?.currentCycleKey || profile.usageCycleKey);
+  const isPausedSubscription = Boolean(!isAdmin && profile.licenseStatus === 'revoked');
   const isLicenseLocked = Boolean(
-    systemConfig.requireLicenseToUse &&
-      profile.licenseStatus !== 'lifetime' &&
-      !profile.trialUnlocked &&
-      !isAdmin
+    !isAdmin &&
+      (isPausedSubscription ||
+        (systemConfig.requireLicenseToUse &&
+          profile.licenseStatus !== 'lifetime' &&
+          !profile.trialUnlocked))
   );
 
   const quickTools: { id: AppSection; title: string; subtitle: string; icon: React.ElementType }[] = [
@@ -100,13 +102,13 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
 
   const licenseLabel =
     profile.role === 'admin'
-      ? 'Cuenta Administrador · Licencia Vitalicia'
+      ? 'Cuenta Administrador · Plan Activo'
       : profile.licenseStatus === 'lifetime'
-      ? 'Licencia Vitalicia Personal · Pago Único'
+      ? 'Plan Mensual Docente · Activo'
       : profile.licenseStatus === 'revoked'
-      ? 'Licencia Suspendida'
+      ? 'Suscripción Suspendida'
       : isLicenseLocked
-      ? 'Activación de Licencia Requerida'
+      ? 'Activación de Plan Requerida'
       : 'Cuenta de Prueba Gratuita';
 
   return (
@@ -184,18 +186,18 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
             </div>
             <div>
               <p className="text-sm font-bold text-[#0B1F3A]">
-                Tu plan incluye {profile.aiMonthlyLimit} generaciones mensuales renovables gratis
+                Tu plan mensual incluye {profile.aiMonthlyLimit} generaciones renovables cada mes
               </p>
               <p className="text-xs text-slate-600 mt-1 leading-relaxed">
                 Usadas este mes: <strong className="font-mono text-[#0B1F3A]">{profile.aiUsedCount}</strong> de{' '}
-                <strong className="font-mono text-[#0B1F3A]">{totalQuota}</strong>. Si agotas tu cupo antes de terminar el mes, tu saldo se recarga automáticamente el{' '}
-                <strong className="text-[#0B1F3A]">{nextRenewalDate}</strong> sin pagos mensuales obligatorios. Licencia personal e intransferible para 1 dispositivo activo.
+                <strong className="font-mono text-[#0B1F3A]">{totalQuota}</strong>. Tu cupo mensual se renueva automáticamente el{' '}
+                <strong className="text-[#0B1F3A]">{nextRenewalDate}</strong> con tu suscripción mensual activa. Cuenta personal e intransferible para 1 dispositivo activo.
               </p>
             </div>
           </div>
           <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 shrink-0">
             <ShieldCheck className="w-4 h-4" />
-            <span>Pago único activo</span>
+            <span>Plan mensual activo</span>
           </div>
         </section>
       ) : (
@@ -206,23 +208,30 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
             </div>
             <div>
               <p className="text-sm font-bold text-[#0B1F3A]">
-                {isLicenseLocked
+                {isPausedSubscription
+                  ? 'Suscripción mensual pausada · Mis Estudiantes y Mi Biblioteca siguen disponibles'
+                  : isLicenseLocked
                   ? 'Activa tu código personal para desbloquear los generadores IA'
-                  : `Licencia Vitalicia Personal: ${formatCop(systemConfig.lifetimePriceCop)} COP (pago único)`}
+                  : `Plan Mensual Docente: ${formatCop(systemConfig.lifetimePriceCop)} COP / mes`}
               </p>
               <p className="text-xs text-slate-700 mt-1 leading-relaxed">
-                Con tu licencia personal ({formatCop(systemConfig.lifetimePriceCop)} COP pago único) recibes{' '}
-                <strong>{systemConfig.lifetimeMonthlyLimit} generaciones mensuales</strong> que se renuevan gratis el 1 de cada mes, sin mensualidades.
+                {isPausedSubscription
+                  ? `Los módulos de creación (Clases, Talleres, Evaluaciones, Presentaciones y Guías) están pausados hasta confirmar tu mensualidad de ${formatCop(
+                      systemConfig.lifetimePriceCop
+                    )} COP. Puedes seguir consultando y registrando tus Estudiantes y Notas con total normalidad.`
+                  : `Con tu Plan Mensual Docente (${formatCop(
+                      systemConfig.lifetimePriceCop
+                    )} COP/mes) recibes ${systemConfig.lifetimeMonthlyLimit} generaciones mensuales que se renuevan el 1 de cada mes, más boletines QR, planilla de notas y exportación Word, PDF y Excel.`}
               </p>
             </div>
           </div>
           <button
             type="button"
-            onClick={() => onNavigate('perfil')}
+            onClick={() => onNavigate(isPausedSubscription ? 'soporte' : 'perfil')}
             className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B1F3A] text-white text-xs font-semibold hover:bg-[#112C52] whitespace-nowrap shrink-0 cursor-pointer"
           >
             <KeyRound className="w-3.5 h-3.5 text-[#DFB75B]" />
-            <span>Activar código</span>
+            <span>{isPausedSubscription ? 'Renovar plan' : 'Activar código'}</span>
           </button>
         </section>
       )}

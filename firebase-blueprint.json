@@ -463,6 +463,43 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "AdminClientRecord": {
+      "title": "AdminClientRecord",
+      "description": "Admin-only subscriber database tracking teacher contact info, active/paused subscription status, monthly fee, and paid YYYY-MM billing months.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "linkedUid": { "type": "string", "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "institution": { "type": "string", "maxLength": 160 },
+        "active": { "type": "boolean" },
+        "monthlyFeeCop": { "type": "number" },
+        "paymentMethod": { "type": "string", "enum": ["Nequi", "Daviplata", "Bancolombia", "Efectivo", "Transferencia", "Otro"] },
+        "paidMonths": { "type": "array", "description": "Up to 60 paid month keys in YYYY-MM format (e.g. 2026-01, 2026-02)." },
+        "notes": { "type": "string", "maxLength": 500 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "linkedUid",
+        "fullName",
+        "email",
+        "phone",
+        "institution",
+        "active",
+        "monthlyFeeCop",
+        "paymentMethod",
+        "paidMonths",
+        "notes",
+        "createdByUid",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -525,6 +562,10 @@
     "/studentReportCards/{shareToken}": {
       "schema": { "$ref": "#/entities/StudentReportCard" },
       "description": "Isolated PII-free individual student report card snapshots accessible strictly via unguessable QR share token."
+    },
+    "/adminClients/{clientId}": {
+      "schema": { "$ref": "#/entities/AdminClientRecord" },
+      "description": "Strictly admin-only client subscription database with monthly payment tracking and active/paused toggle controls."
     }
   }
 }

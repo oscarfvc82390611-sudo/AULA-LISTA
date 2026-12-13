@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Smartphone,
   Trash2,
+  UserCheck,
   Users,
 } from 'lucide-react';
 import {
@@ -33,6 +34,7 @@ import {
 import {
   adminCreateLicense,
   adminDeleteAvailableLicense,
+  adminListClients,
   adminListLicenses,
   adminListUsageLogs,
   adminListUsers,
@@ -43,6 +45,7 @@ import {
   saveSystemConfig,
 } from '../services/firestoreService';
 import type {
+  AdminClientRecord,
   AdminSecurityConfig,
   CommercialLicense,
   LicenseType,
@@ -51,6 +54,7 @@ import type {
   UsageLog,
   UserProfile,
 } from '../types';
+import { AdminClientsView } from './AdminClientsView';
 import { AdminPasskeyGate } from './AdminPasskeyGate';
 import { AdminSalesControl } from './AdminSalesControl';
 
@@ -63,7 +67,7 @@ interface AdminPanelViewProps {
   onConfigUpdated: () => Promise<void>;
 }
 
-type AdminTab = 'ventas' | 'licencias' | 'usuarios' | 'estadisticas' | 'limites' | 'seguridad';
+type AdminTab = 'clientes' | 'ventas' | 'licencias' | 'usuarios' | 'estadisticas' | 'limites' | 'seguridad';
 
 export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   currentAdmin,
@@ -77,12 +81,13 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
   const [envPasscodeConfigured, setEnvPasscodeConfigured] = useState(false);
 
   const isSessionActive = Boolean(adminSession && adminSession.expiresAtMs > Date.now());
-  const [tab, setTab] = useState<AdminTab>('ventas');
+  const [tab, setTab] = useState<AdminTab>('clientes');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const [users, setUsers] = useState<UserProfile[]>([]);
+  const [clients, setClients] = useState<AdminClientRecord[]>([]);
   const [licenses, setLicenses] = useState<CommercialLicense[]>([]);
   const [usageLogs, setUsageLogs] = useState<UsageLog[]>([]);
 
@@ -150,13 +155,15 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
     setLoading(true);
     setError(null);
     try {
-      const [freshServerTime, uList, lList, logList] = await Promise.all([
+      const [freshServerTime, uList, cList, lList, logList] = await Promise.all([
         fetchAuthoritativeServerTime(true),
         adminListUsers(),
+        adminListClients().catch(() => [] as AdminClientRecord[]),
         adminListLicenses(),
         adminListUsageLogs(),
       ]);
       setActiveServerTime(freshServerTime);
+      setClients(cList);
 
       // Automatically renew any active lifetime accounts that haven't opened the app yet in the new month
       const pendingRenewals = uList.filter(
@@ -168,7 +175,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
           const refreshedUsers = await adminListUsers();
           setUsers(refreshedUsers);
           setNotice(
-            `Renovación automática sincronizada: ${syncRes.syncedCount} licencia(s) vitalicia(s) restablecidas para el ciclo ${syncRes.currentCycleKey}.`
+            `Renovación automática sincronizada: ${syncRes.syncedCount} suscripción(es) mensual(es) restablecida(s) para el ciclo ${syncRes.currentCycleKey}.`
           );
         } else {
           setUsers(uList);
@@ -200,12 +207,12 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       const res = await adminSyncAllLifetimeRenewals(users, freshTime.currentCycleKey);
       if (res.syncedCount > 0) {
         setNotice(
-          `Se renovaron ${res.syncedCount} cuentas vitalicias pendientes para el ciclo ${res.currentCycleKey}.`
+          `Se renovaron ${res.syncedCount} suscripciones mensuales pendientes para el ciclo ${res.currentCycleKey}.`
         );
         await loadAll();
       } else {
         setNotice(
-          `Todas las licencias vitalicias ya están al día en el ciclo ${res.currentCycleKey}. Próxima renovación automática: ${freshTime.nextRenewalLabel}.`
+          `Todas las suscripciones mensuales ya están al día en el ciclo ${res.currentCycleKey}. Próxima renovación automática: ${freshTime.nextRenewalLabel}.`
         );
       }
     } catch (err) {
@@ -473,7 +480,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
         {[
           { label: 'Usuarios registrados', value: users.length },
-          { label: 'Licencias vitalicias activas', value: stats.lifetimeUsers },
+          { label: 'Suscripciones mensuales activas', value: stats.lifetimeUsers },
           { label: 'Códigos disponibles', value: stats.availableLicenses },
           { label: 'Generaciones IA totales', value: stats.totalGenerations },
         ].map((kpi) => (
@@ -490,6 +497,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
       <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
         {(
           [
+            { id: 'clientes', label: 'Clientes y Pagos (Activar/Desactivar)', icon: UserCheck },
             { id: 'ventas', label: 'Control de Ventas y Links', icon: DollarSign },
             { id: 'licencias', label: 'Licencias y Códigos', icon: KeyRound },
             { id: 'usuarios', label: 'Usuarios y Dispositivos', icon: Users },
@@ -530,7 +538,19 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
         </div>
       )}
 
-      {/* TAB 0: CONTROL DE VENTAS Y LINKS OFICIALES */}
+      {/* TAB 0: BASE DE DATOS DE CLIENTES (ACTIVAR / DESACTIVAR + PAGOS MENSUALES) */}
+      {tab === 'clientes' && (
+        <AdminClientsView
+          adminUid={currentAdmin.uid}
+          users={users}
+          clients={clients}
+          systemConfig={systemConfig}
+          serverTime={activeServerTime}
+          onRefreshData={loadAll}
+        />
+      )}
+
+      {/* TAB 1: CONTROL DE VENTAS Y LINKS OFICIALES */}
       {tab === 'ventas' && (
         <AdminSalesControl
           adminUid={currentAdmin.uid}
@@ -565,7 +585,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                   onChange={(e) => handleLicTypeChange(e.target.value as LicenseType)}
                   className="w-full px-3 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm"
                 >
-                  <option value="lifetime">Licencia Vitalicia Personal (Pago único)</option>
+                  <option value="lifetime">Plan Mensual Docente (Suscripción mensual)</option>
                   <option value="pack">Paquete Adicional IA</option>
                 </select>
               </div>
@@ -712,7 +732,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                         </td>
                         <td className="px-4 py-3.5 text-xs text-slate-600">
                           <span className="font-semibold text-[#0B1F3A]">
-                            {lic.type === 'lifetime' ? 'Vitalicia' : 'Paquete IA'}
+                            {lic.type === 'lifetime' ? 'Plan Mensual' : 'Paquete IA'}
                           </span>
                           {' · '}
                           <span className="font-mono tabular-nums">
@@ -842,7 +862,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                 <strong className="font-mono text-[#0B1F3A]">
                   {activeServerTime?.currentCycleKey || '—'}
                 </strong>{' '}
-                · Próxima renovación automática (solo vitalicias):{' '}
+                · Próxima renovación automática (plan mensual):{' '}
                 <strong className="text-[#0B1F3A]">
                   {activeServerTime?.nextRenewalLabel || getNextRenewalDateLabel()}
                 </strong>
@@ -908,7 +928,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                               className="px-2 py-1.5 rounded-lg border border-slate-300 text-xs"
                             >
                               <option value="trial">Prueba</option>
-                              <option value="lifetime">Vitalicia</option>
+                              <option value="lifetime">Plan Mensual</option>
                               <option value="revoked">Revocada</option>
                             </select>
                           </div>
@@ -919,7 +939,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
                             </p>
                             <p className="text-slate-500">
                               {u.licenseStatus === 'lifetime'
-                                ? `Vitalicia ${u.licenseCode ? `(${u.licenseCode})` : ''}`
+                                ? `Plan Mensual ${u.licenseCode ? `(${u.licenseCode})` : ''}`
                                 : u.licenseStatus === 'revoked'
                                 ? 'Revocada'
                                 : 'Prueba gratuita'}
@@ -1120,7 +1140,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
               Límites sostenibles de IA y tarifas de referencia
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              Ajusta las cuotas predeterminadas para nuevos usuarios, licencias vitalicias y paquetes adicionales.
+              Ajusta las cuotas predeterminadas para nuevos usuarios, suscripciones mensuales y paquetes adicionales.
             </p>
           </div>
 
@@ -1141,7 +1161,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
-                Cuota mensual Licencia Vitalicia (renovable el día 1)
+                Cuota mensual Plan Docente (renovable el día 1)
               </label>
               <input
                 type="number"
@@ -1173,7 +1193,7 @@ export const AdminPanelView: React.FC<AdminPanelViewProps> = ({
 
             <div>
               <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
-                Precio Licencia Vitalicia (COP · Pago único)
+                Precio Plan Mensual Docente (COP / mes)
               </label>
               <input
                 type="number"

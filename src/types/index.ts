@@ -261,6 +261,23 @@ export interface CommercialLicense {
   updatedAt: Timestamp | null;
 }
 
+export interface AdminClientRecord {
+  id: string;
+  linkedUid: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  institution: string;
+  active: boolean;
+  monthlyFeeCop: number;
+  paymentMethod: PaymentMethod;
+  paidMonths: string[];
+  notes: string;
+  createdByUid: string;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
 export interface AssistantMessage {
   id: string;
   ownerId: string;

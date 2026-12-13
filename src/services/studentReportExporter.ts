@@ -2,14 +2,19 @@ import {
   AlignmentType,
   BorderStyle,
   Document,
+  Footer,
+  Header,
   HeadingLevel,
   Packer,
+  PageNumber,
+  PageOrientation,
   Paragraph,
   ShadingType,
   Table,
   TableCell,
   TableRow,
   TextRun,
+  VerticalAlign,
   WidthType,
 } from 'docx';
 import { jsPDF } from 'jspdf';
@@ -179,8 +184,22 @@ export function exportStudentReportToPdf(params: {
     startY: y,
     margin: { left: margin, right: margin },
     theme: 'striped',
-    styles: { fontSize: 8.2, cellPadding: 2.3 },
-    headStyles: { fillColor: [29, 99, 255], textColor: [255, 255, 255], fontStyle: 'bold' },
+    styles: {
+      fontSize: 8.2,
+      cellPadding: 2.6,
+      overflow: 'linebreak',
+      valign: 'middle',
+      lineColor: [203, 213, 225],
+      lineWidth: 0.15,
+    },
+    headStyles: { fillColor: [29, 99, 255], textColor: [255, 255, 255], fontStyle: 'bold', halign: 'center' },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 20 },
+      1: { halign: 'center', cellWidth: 11 },
+      2: { halign: 'center', cellWidth: 22 },
+      4: { halign: 'center', cellWidth: 15 },
+      5: { halign: 'center', fontStyle: 'bold', cellWidth: 14 },
+    },
     head: [['Fecha', 'Per.', 'Tipo', 'Actividad / Evaluación', 'Peso %', 'Nota', 'Observación']],
     body:
       filteredGrades.length > 0
@@ -201,6 +220,10 @@ export function exportStudentReportToPdf(params: {
 
   // Observations & Attendance Log
   if ((student.observations || []).length > 0 || student.notes) {
+    if (y > 245) {
+      doc.addPage();
+      y = 20;
+    }
     doc.setTextColor(11, 31, 58);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(11);
@@ -219,8 +242,19 @@ export function exportStudentReportToPdf(params: {
       startY: y,
       margin: { left: margin, right: margin },
       theme: 'grid',
-      styles: { fontSize: 8.2, cellPadding: 2.3 },
+      styles: {
+        fontSize: 8.3,
+        cellPadding: 2.8,
+        overflow: 'linebreak',
+        valign: 'middle',
+        lineColor: [203, 213, 225],
+        lineWidth: 0.2,
+      },
       headStyles: { fillColor: [11, 31, 58], textColor: [255, 255, 255], fontStyle: 'bold' },
+      columnStyles: {
+        0: { halign: 'center', cellWidth: 24 },
+        1: { halign: 'center', cellWidth: 32, fontStyle: 'bold' },
+      },
       head: [['Fecha', 'Categoría', 'Descripción']],
       body: obsRows,
     });
@@ -283,20 +317,34 @@ export async function exportStudentReportToWord(params: {
     right: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
   };
 
-  const makeCell = (text: string, opts?: { bold?: boolean; shade?: string; color?: string }) =>
+  const makeCell = (
+    text: string,
+    opts?: {
+      bold?: boolean;
+      shade?: string;
+      color?: string;
+      align?: (typeof AlignmentType)[keyof typeof AlignmentType];
+    }
+  ) =>
     new TableCell({
       borders: cellBorder,
+      verticalAlign: VerticalAlign.CENTER,
+      margins: { top: 85, bottom: 85, left: 110, right: 110 },
       shading: opts?.shade
         ? { type: ShadingType.CLEAR, color: 'auto', fill: opts.shade }
         : undefined,
       children: [
         new Paragraph({
+          alignment: opts?.align ?? AlignmentType.LEFT,
+          widowControl: true,
+          spacing: { line: 250 },
           children: [
             new TextRun({
               text,
               bold: opts?.bold,
               color: opts?.color || '0F172A',
               size: 19,
+              font: 'Calibri',
             }),
           ],
         }),
@@ -308,34 +356,87 @@ export async function exportStudentReportToWord(params: {
       ? filteredGrades.map(
           (g) =>
             new TableRow({
+              cantSplit: true,
               children: [
-                makeCell(g.date || '—'),
-                makeCell(g.period),
-                makeCell(GRADE_CATEGORY_LABELS[g.category]),
+                makeCell(g.date || '—', { align: AlignmentType.CENTER }),
+                makeCell(g.period, { align: AlignmentType.CENTER }),
+                makeCell(GRADE_CATEGORY_LABELS[g.category], { align: AlignmentType.CENTER }),
                 makeCell(g.title, { bold: true }),
-                makeCell(g.weight > 0 ? `${g.weight}%` : 'Libre'),
-                makeCell(g.score.toFixed(2), { bold: true }),
-                makeCell(g.comment || '—'),
+                makeCell(g.weight > 0 ? `${g.weight}%` : 'Libre', { align: AlignmentType.CENTER }),
+                makeCell(g.score.toFixed(2), { bold: true, align: AlignmentType.CENTER }),
+                makeCell(g.comment || '—', {
+                  align: (g.comment || '').length >= 30 ? AlignmentType.JUSTIFIED : AlignmentType.LEFT,
+                }),
               ],
             })
         )
       : [
           new TableRow({
+            cantSplit: true,
             children: [
-              makeCell('—'),
-              makeCell('—'),
-              makeCell('—'),
+              makeCell('—', { align: AlignmentType.CENTER }),
+              makeCell('—', { align: AlignmentType.CENTER }),
+              makeCell('—', { align: AlignmentType.CENTER }),
               makeCell('Sin calificaciones registradas en este período'),
-              makeCell('—'),
-              makeCell('—'),
-              makeCell('—'),
+              makeCell('—', { align: AlignmentType.CENTER }),
+              makeCell('—', { align: AlignmentType.CENTER }),
+              makeCell('—', { align: AlignmentType.CENTER }),
             ],
           }),
         ];
 
   const doc = new Document({
+    creator: BRAND_NAME,
+    title: `Informe académico - ${student.fullName}`,
     sections: [
       {
+        properties: {
+          page: {
+            size: { width: 12240, height: 15840 },
+            margin: { top: 1080, bottom: 1080, left: 1150, right: 1150, header: 520, footer: 520 },
+          },
+        },
+        headers: {
+          default: new Header({
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.RIGHT,
+                border: { bottom: { style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0' } },
+                spacing: { after: 60 },
+                children: [
+                  new TextRun({
+                    text: `${BRAND_NAME}  ·  ${institution || 'Institución Educativa'}  ·  ${course.name}`,
+                    size: 16,
+                    color: '64748B',
+                    font: 'Calibri',
+                  }),
+                ],
+              }),
+            ],
+          }),
+        },
+        footers: {
+          default: new Footer({
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.RIGHT,
+                border: { top: { style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0' } },
+                spacing: { before: 60 },
+                children: [
+                  new TextRun({
+                    text: `Informe individual: ${student.fullName}   ·   Página `,
+                    size: 16,
+                    color: '64748B',
+                    font: 'Calibri',
+                  }),
+                  new TextRun({ children: [PageNumber.CURRENT], size: 16, bold: true, color: '0B1F3A', font: 'Calibri' }),
+                  new TextRun({ text: ' de ', size: 16, color: '64748B', font: 'Calibri' }),
+                  new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 16, bold: true, color: '0B1F3A', font: 'Calibri' }),
+                ],
+              }),
+            ],
+          }),
+        },
         children: [
           new Paragraph({
             alignment: AlignmentType.CENTER,
@@ -345,6 +446,7 @@ export async function exportStudentReportToWord(params: {
                 bold: true,
                 color: '0B1F3A',
                 size: 26,
+                font: 'Calibri',
               }),
             ],
           }),
@@ -356,12 +458,15 @@ export async function exportStudentReportToWord(params: {
                 text: `${institution || 'Institución Educativa'} · ${course.name} (${course.subject}) · ${periodLabel(periodFilter)}`,
                 color: '475569',
                 size: 20,
+                font: 'Calibri',
               }),
             ],
           }),
           new Paragraph({
             heading: HeadingLevel.HEADING_2,
-            children: [new TextRun({ text: `Estudiante: ${student.fullName}`, color: '0B1F3A' })],
+            keepNext: true,
+            spacing: { after: 100 },
+            children: [new TextRun({ text: `Estudiante: ${student.fullName}`, color: '0B1F3A', font: 'Calibri' })],
           }),
           new Table({
             width: { size: 100, type: WidthType.PERCENTAGE },
@@ -414,19 +519,22 @@ export async function exportStudentReportToWord(params: {
           new Paragraph({
             spacing: { before: 300, after: 120 },
             heading: HeadingLevel.HEADING_2,
-            children: [new TextRun({ text: 'Registro de Calificaciones', color: '0B1F3A' })],
+            keepNext: true,
+            children: [new TextRun({ text: 'Registro de Calificaciones', color: '0B1F3A', font: 'Calibri' })],
           }),
           new Table({
             width: { size: 100, type: WidthType.PERCENTAGE },
             rows: [
               new TableRow({
+                tableHeader: true,
+                cantSplit: true,
                 children: [
-                  makeCell('Fecha', { bold: true, shade: '0B1F3A', color: 'FFFFFF' }),
-                  makeCell('Per.', { bold: true, shade: '0B1F3A', color: 'FFFFFF' }),
-                  makeCell('Tipo', { bold: true, shade: '0B1F3A', color: 'FFFFFF' }),
+                  makeCell('Fecha', { bold: true, shade: '0B1F3A', color: 'FFFFFF', align: AlignmentType.CENTER }),
+                  makeCell('Per.', { bold: true, shade: '0B1F3A', color: 'FFFFFF', align: AlignmentType.CENTER }),
+                  makeCell('Tipo', { bold: true, shade: '0B1F3A', color: 'FFFFFF', align: AlignmentType.CENTER }),
                   makeCell('Actividad', { bold: true, shade: '0B1F3A', color: 'FFFFFF' }),
-                  makeCell('Peso', { bold: true, shade: '0B1F3A', color: 'FFFFFF' }),
-                  makeCell('Nota', { bold: true, shade: '0B1F3A', color: 'FFFFFF' }),
+                  makeCell('Peso', { bold: true, shade: '0B1F3A', color: 'FFFFFF', align: AlignmentType.CENTER }),
+                  makeCell('Nota', { bold: true, shade: '0B1F3A', color: 'FFFFFF', align: AlignmentType.CENTER }),
                   makeCell('Comentario', { bold: true, shade: '0B1F3A', color: 'FFFFFF' }),
                 ],
               }),
@@ -436,15 +544,18 @@ export async function exportStudentReportToWord(params: {
           new Paragraph({
             spacing: { before: 300, after: 120 },
             heading: HeadingLevel.HEADING_2,
-            children: [new TextRun({ text: 'Observador y Notas del Docente', color: '0B1F3A' })],
+            keepNext: true,
+            children: [new TextRun({ text: 'Observador y Notas del Docente', color: '0B1F3A', font: 'Calibri' })],
           }),
           ...(student.notes
             ? [
                 new Paragraph({
-                  spacing: { after: 120 },
+                  alignment: AlignmentType.JUSTIFIED,
+                  widowControl: true,
+                  spacing: { after: 120, line: 276 },
                   children: [
-                    new TextRun({ text: 'Nota general: ', bold: true }),
-                    new TextRun({ text: student.notes }),
+                    new TextRun({ text: 'Nota general: ', bold: true, font: 'Calibri', size: 21 }),
+                    new TextRun({ text: student.notes, font: 'Calibri', size: 21 }),
                   ],
                 }),
               ]
@@ -453,19 +564,26 @@ export async function exportStudentReportToWord(params: {
             ? (student.observations || []).map(
                 (o) =>
                   new Paragraph({
-                    spacing: { after: 80 },
+                    alignment: AlignmentType.JUSTIFIED,
+                    widowControl: true,
+                    spacing: { after: 95, line: 276 },
                     children: [
                       new TextRun({
                         text: `[${o.date} · ${OBSERVATION_TYPE_LABELS[o.type]}] `,
                         bold: true,
+                        font: 'Calibri',
+                        size: 21,
                       }),
-                      new TextRun({ text: o.text }),
+                      new TextRun({ text: o.text, font: 'Calibri', size: 21 }),
                     ],
                   })
               )
             : [
                 new Paragraph({
-                  children: [new TextRun({ text: 'Sin observaciones registradas.', italics: true })],
+                  alignment: AlignmentType.JUSTIFIED,
+                  children: [
+                    new TextRun({ text: 'Sin observaciones registradas.', italics: true, font: 'Calibri', size: 20 }),
+                  ],
                 }),
               ]),
           new Paragraph({
@@ -475,6 +593,7 @@ export async function exportStudentReportToWord(params: {
                 text: `Docente: ${teacherName}    |    Firma Acudiente: ____________________________`,
                 color: '475569',
                 size: 19,
+                font: 'Calibri',
               }),
             ],
           }),
@@ -644,20 +763,33 @@ export async function exportCourseReportToWord(params: {
     right: { style: BorderStyle.SINGLE, size: 4, color: 'CBD5E1' },
   };
 
-  const makeCell = (text: string, opts?: { bold?: boolean; shade?: string; color?: string }) =>
+  const makeCell = (
+    text: string,
+    opts?: {
+      bold?: boolean;
+      shade?: string;
+      color?: string;
+      align?: (typeof AlignmentType)[keyof typeof AlignmentType];
+    }
+  ) =>
     new TableCell({
       borders: cellBorder,
+      verticalAlign: VerticalAlign.CENTER,
+      margins: { top: 80, bottom: 80, left: 100, right: 100 },
       shading: opts?.shade
         ? { type: ShadingType.CLEAR, color: 'auto', fill: opts.shade }
         : undefined,
       children: [
         new Paragraph({
+          alignment: opts?.align ?? AlignmentType.LEFT,
+          widowControl: true,
           children: [
             new TextRun({
               text,
               bold: opts?.bold,
               color: opts?.color || '0F172A',
               size: 18,
+              font: 'Calibri',
             }),
           ],
         }),
@@ -665,8 +797,57 @@ export async function exportCourseReportToWord(params: {
     });
 
   const doc = new Document({
+    creator: BRAND_NAME,
+    title: `Planilla consolidada - ${course.name}`,
     sections: [
       {
+        properties: {
+          page: {
+            size: { width: 15840, height: 12240, orientation: PageOrientation.LANDSCAPE },
+            margin: { top: 960, bottom: 960, left: 960, right: 960, header: 480, footer: 480 },
+          },
+        },
+        headers: {
+          default: new Header({
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.RIGHT,
+                border: { bottom: { style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0' } },
+                spacing: { after: 60 },
+                children: [
+                  new TextRun({
+                    text: `${BRAND_NAME}  ·  Planilla ${course.name} (${course.subject})  ·  ${institution || 'Institución Educativa'}`,
+                    size: 16,
+                    color: '64748B',
+                    font: 'Calibri',
+                  }),
+                ],
+              }),
+            ],
+          }),
+        },
+        footers: {
+          default: new Footer({
+            children: [
+              new Paragraph({
+                alignment: AlignmentType.RIGHT,
+                border: { top: { style: BorderStyle.SINGLE, size: 4, color: 'E2E8F0' } },
+                spacing: { before: 60 },
+                children: [
+                  new TextRun({
+                    text: `Docente: ${teacherName}   ·   Página `,
+                    size: 16,
+                    color: '64748B',
+                    font: 'Calibri',
+                  }),
+                  new TextRun({ children: [PageNumber.CURRENT], size: 16, bold: true, color: '0B1F3A', font: 'Calibri' }),
+                  new TextRun({ text: ' de ', size: 16, color: '64748B', font: 'Calibri' }),
+                  new TextRun({ children: [PageNumber.TOTAL_PAGES], size: 16, bold: true, color: '0B1F3A', font: 'Calibri' }),
+                ],
+              }),
+            ],
+          }),
+        },
         children: [
           new Paragraph({
             alignment: AlignmentType.CENTER,
@@ -676,6 +857,7 @@ export async function exportCourseReportToWord(params: {
                 bold: true,
                 color: '0B1F3A',
                 size: 26,
+                font: 'Calibri',
               }),
             ],
           }),
@@ -687,18 +869,25 @@ export async function exportCourseReportToWord(params: {
                 text: `${course.name} · ${course.subject} (${course.level}) · ${institution || 'Institución Educativa'} · Docente: ${teacherName}`,
                 color: '475569',
                 size: 19,
+                font: 'Calibri',
               }),
             ],
           }),
           new Paragraph({
-            spacing: { after: 180 },
+            alignment: AlignmentType.JUSTIFIED,
+            widowControl: true,
+            spacing: { after: 180, line: 264 },
             children: [
               new TextRun({
                 text: `Resumen estadístico (${periodLabel(periodFilter)}): `,
                 bold: true,
+                font: 'Calibri',
+                size: 20,
               }),
               new TextRun({
                 text: `${stats.activeStudents} estudiantes activos · Promedio curso: ${formatGrade(stats.courseAverage)} · Aprobando: ${stats.passingCount} · En riesgo: ${stats.atRiskCount} · Va perdiendo: ${stats.failingCount} · Asistencia promedio: ${stats.averageAttendancePct !== null ? `${stats.averageAttendancePct}%` : '—'}`,
+                font: 'Calibri',
+                size: 20,
               }),
             ],
           }),
@@ -706,35 +895,42 @@ export async function exportCourseReportToWord(params: {
             width: { size: 100, type: WidthType.PERCENTAGE },
             rows: [
               new TableRow({
+                tableHeader: true,
+                cantSplit: true,
                 children: [
-                  makeCell('#', { bold: true, shade: '0B1F3A', color: 'FFFFFF' }),
+                  makeCell('#', { bold: true, shade: '0B1F3A', color: 'FFFFFF', align: AlignmentType.CENTER }),
                   makeCell('Estudiante', { bold: true, shade: '0B1F3A', color: 'FFFFFF' }),
                   makeCell('Acudiente y Teléfono', { bold: true, shade: '0B1F3A', color: 'FFFFFF' }),
-                  makeCell('Cumpleaños', { bold: true, shade: '0B1F3A', color: 'FFFFFF' }),
-                  makeCell('Promedio', { bold: true, shade: '0B1F3A', color: 'FFFFFF' }),
-                  makeCell('Asistencia', { bold: true, shade: '0B1F3A', color: 'FFFFFF' }),
-                  makeCell('Estado', { bold: true, shade: '0B1F3A', color: 'FFFFFF' }),
+                  makeCell('Cumpleaños', { bold: true, shade: '0B1F3A', color: 'FFFFFF', align: AlignmentType.CENTER }),
+                  makeCell('Promedio', { bold: true, shade: '0B1F3A', color: 'FFFFFF', align: AlignmentType.CENTER }),
+                  makeCell('Asistencia', { bold: true, shade: '0B1F3A', color: 'FFFFFF', align: AlignmentType.CENTER }),
+                  makeCell('Estado', { bold: true, shade: '0B1F3A', color: 'FFFFFF', align: AlignmentType.CENTER }),
                 ],
               }),
               ...stats.summaries.map(
                 (item, idx) =>
                   new TableRow({
+                    cantSplit: true,
                     children: [
-                      makeCell(String(idx + 1)),
+                      makeCell(String(idx + 1), { align: AlignmentType.CENTER }),
                       makeCell(item.student.fullName, { bold: true }),
                       makeCell(
                         `${item.student.guardianName || '—'}${item.student.guardianPhone ? ` · ${item.student.guardianPhone}` : ''}`
                       ),
-                      makeCell(item.birthday.hasBirthDate ? item.birthday.monthDayLabel : '—'),
-                      makeCell(formatGrade(item.grades.average), { bold: true }),
+                      makeCell(item.birthday.hasBirthDate ? item.birthday.monthDayLabel : '—', {
+                        align: AlignmentType.CENTER,
+                      }),
+                      makeCell(formatGrade(item.grades.average), { bold: true, align: AlignmentType.CENTER }),
                       makeCell(
                         item.attendance.attendancePct !== null
                           ? `${item.attendance.attendancePct}% (${item.attendance.absent} fallas)`
-                          : '—'
+                          : '—',
+                        { align: AlignmentType.CENTER }
                       ),
                       makeCell(STANDING_META[item.grades.standing].shortLabel, {
                         bold: item.grades.standing === 'perdiendo',
                         color: item.grades.standing === 'perdiendo' ? 'B91C1C' : '0F172A',
+                        align: AlignmentType.CENTER,
                       }),
                     ],
                   })

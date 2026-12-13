@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   KeyRound,
   LogOut,
+  Palette,
   Pencil,
   Plus,
   Save,
@@ -18,16 +19,20 @@ import {
   formatCop,
   getNextRenewalDateLabel,
 } from '../constants/education';
+import type { AppThemeId } from '../constants/themes';
 import { redeemLicenseCode, updateUserPreferences } from '../services/firestoreService';
 import type { ServerTimeInfo, SystemConfig, UserProfile } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
 import { QrSecuritySettingsCard } from './QrSecuritySettingsCard';
+import { ThemeGalleryGrid } from './ThemeBackdropPicker';
 
 interface ProfileViewProps {
   profile: UserProfile;
   systemConfig: SystemConfig;
   serverTime?: ServerTimeInfo | null;
   materialsCount: number;
+  selectedThemeId: AppThemeId;
+  onSelectTheme: (id: AppThemeId) => void;
   onProfileRefresh: () => Promise<void>;
   onSignOut: () => Promise<void>;
 }
@@ -37,6 +42,8 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   systemConfig,
   serverTime,
   materialsCount,
+  selectedThemeId,
+  onSelectTheme,
   onProfileRefresh,
   onSignOut,
 }) => {
@@ -127,19 +134,19 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
   const statusText =
     profile.licenseStatus === 'lifetime'
-      ? 'Licencia Vitalicia Activa (Pago único)'
+      ? 'Suscripción Mensual Activa'
       : profile.licenseStatus === 'revoked'
-      ? 'Licencia Revocada'
+      ? 'Suscripción Suspendida'
       : 'Prueba Gratuita Inicial';
 
   return (
     <div className="space-y-8">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-slate-200">
         <div>
-          <p className="text-xs font-semibold text-[#0891B2] mb-1">Cuenta docente y licencia comercial</p>
+          <p className="text-xs font-semibold text-[#0891B2] mb-1">Cuenta docente, estilo visual y plan mensual</p>
           <h1 className="font-display text-2xl sm:text-3xl font-bold text-[#0B1F3A]">Mi Perfil</h1>
           <p className="text-sm text-slate-600 mt-1">
-            Administra tus datos institucionales, asignaturas propias, licencia vitalicia y capacidad de IA.
+            Administra tus datos institucionales, fondo visual, asignaturas propias y suscripción mensual.
           </p>
         </div>
         <div className="flex items-center gap-2.5">
@@ -195,18 +202,18 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               </p>
               {profile.licenseStatus === 'lifetime' ? (
                 <p className="text-[#F2D27A]">
-                  Renovación mensual automática gratis el{' '}
+                  Próximo reinicio de cuota mensual:{' '}
                   <strong>
                     {serverTime?.nextRenewalLabel ||
                       getNextRenewalDateLabel(serverTime?.currentCycleKey || profile.usageCycleKey)}
                   </strong>{' '}
-                  (si agotas tus créditos antes, esperas al día 1 sin pagar mensualidades).
+                  · Plan Mensual Docente ({formatCop(systemConfig.lifetimePriceCop)} COP/mes).
                 </p>
               ) : (
                 <p>
-                  Licencia Vitalicia Personal:{' '}
-                  <strong className="text-[#F2D27A]">{formatCop(systemConfig.lifetimePriceCop)} COP</strong>{' '}
-                  pago único ({systemConfig.lifetimeMonthlyLimit} generaciones/mes renovables).
+                  Plan Mensual Docente:{' '}
+                  <strong className="text-[#F2D27A]">{formatCop(systemConfig.lifetimePriceCop)} COP / mes</strong>{' '}
+                  ({systemConfig.lifetimeMonthlyLimit} generaciones IA al mes + estudiantes y QR ilimitados).
                 </p>
               )}
               {profile.licenseCode && (
@@ -225,13 +232,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div className="mt-6">
             <a
               href={buildWhatsAppLink(
-                `Hola AULALISTA, soy ${profile.displayName} (${profile.email}). Deseo adquirir una Licencia Vitalicia Personal (${formatCop(systemConfig.lifetimePriceCop)} COP) o un Paquete Adicional de Generaciones.`
+                `Hola AULALISTA, soy ${profile.displayName} (${profile.email}). Deseo activar o renovar mi Plan Mensual Docente (${formatCop(systemConfig.lifetimePriceCop)} COP/mes) o un Paquete Adicional de Generaciones.`
               )}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center justify-center w-full py-2.5 px-4 rounded-xl bg-white/10 border border-white/20 hover:bg-white/15 text-xs font-semibold text-white transition-colors"
             >
-              Adquirir licencia personal o paquete por WhatsApp
+              Activar o renovar plan mensual por WhatsApp
             </a>
           </div>
         </div>
@@ -247,10 +254,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               <span>Activación de código único</span>
             </div>
             <h2 className="font-display text-xl font-bold text-[#0B1F3A]">
-              Activar Licencia Vitalicia o Paquete IA
+              Activar Plan Mensual o Paquete IA
             </h2>
             <p className="text-sm text-slate-600 mt-1.5 leading-relaxed">
-              Ingresa el código único entregado tras tu pago único (ej: <span className="font-mono text-xs text-[#0B1F3A]">AULA-XXXX-XXXX-XXXX</span> o <span className="font-mono text-xs text-[#0B1F3A]">PACK-XXXX-XXXX-XXXX</span>). El código quedará vinculado de forma permanente a tu cuenta.
+              Ingresa el código único entregado tras tu pago (ej: <span className="font-mono text-xs text-[#0B1F3A]">AULA-XXXX-XXXX-XXXX</span> o <span className="font-mono text-xs text-[#0B1F3A]">PACK-XXXX-XXXX-XXXX</span>). El código quedará vinculado a tu cuenta docente.
             </p>
 
             <div className="mt-5">
@@ -291,6 +298,27 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {activating ? 'Validando y activando código...' : 'Activar código en mi cuenta'}
           </button>
         </form>
+      </section>
+
+      {/* Visual Background & Color Theme Selector */}
+      <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-[#0B1F3A] text-[#DFB75B] flex items-center justify-center">
+            <Palette className="w-4 h-4" />
+          </div>
+          <div>
+            <h2 className="font-display text-lg font-bold text-[#0B1F3A]">
+              Fondo visual y paleta de colores
+            </h2>
+            <p className="text-xs text-slate-500">
+              Selecciona cualquier foto para ver en tiempo real cómo cambia el fondo y los colores de AULALISTA.
+            </p>
+          </div>
+        </div>
+        <ThemeGalleryGrid
+          selectedThemeId={selectedThemeId}
+          onSelectTheme={onSelectTheme}
+        />
       </section>
 
       {/* Private Per-Teacher QR Security Configuration */}

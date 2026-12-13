@@ -10,9 +10,11 @@ import {
   Headphones,
   Home,
   Loader2,
+  Lock,
   LogOut,
   Menu,
   MessageSquare,
+  Palette,
   Presentation,
   QrCode,
   Shield,
@@ -22,6 +24,12 @@ import {
   X,
 } from 'lucide-react';
 import { DEFAULT_SYSTEM_CONFIG } from './constants/education';
+import {
+  getThemeById,
+  loadSavedThemeId,
+  saveThemeId,
+  type AppThemeId,
+} from './constants/themes';
 import { auth, db, signInWithGoogle, signOutUser } from './lib/firebase';
 import type { AdminSessionState } from './services/adminSecurityService';
 import {
@@ -63,6 +71,7 @@ import { PublicStudentReportView } from './components/PublicStudentReportView';
 import { StudentQrNoticeView } from './components/StudentQrNoticeView';
 import { StudentsOrganizerView } from './components/StudentsOrganizerView';
 import { SupportView } from './components/SupportView';
+import { ThemePickerModal } from './components/ThemeBackdropPicker';
 import { isValidReportShareToken } from './services/studentReportCardService';
 
 const SECTION_LABELS: Record<AppSection, string> = {
@@ -98,6 +107,15 @@ function AulaListaWorkspace() {
     null
   );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+
+  // Visual Background & Harmonious Color Theme (persisted per device)
+  const [themeId, setThemeId] = useState<AppThemeId>(() => loadSavedThemeId());
+  const [themePickerOpen, setThemePickerOpen] = useState(false);
+  const activeTheme = useMemo(() => getThemeById(themeId), [themeId]);
+  const handleSelectTheme = useCallback((nextId: AppThemeId) => {
+    setThemeId(nextId);
+    saveThemeId(nextId);
+  }, []);
 
   // Security: Grading PIN & Admin Passkey session tokens are held STRICTLY in React memory
   const [gradingSession, setGradingSession] = useState<GradingSessionState | null>(null);
@@ -453,6 +471,8 @@ function AulaListaWorkspace() {
           authError={authError}
           entryPlan={entryPlan}
           prefilledLicenseCode={pendingLicenseCode}
+          selectedThemeId={themeId}
+          onSelectTheme={handleSelectTheme}
         />
         <OfflineIndicator />
       </>
@@ -461,12 +481,23 @@ function AulaListaWorkspace() {
 
   const totalQuota = profile.aiMonthlyLimit + profile.aiBonusCredits;
   const remainingQuota = Math.max(0, totalQuota - profile.aiUsedCount);
+  const isPausedSubscription = Boolean(!isAdmin && profile.licenseStatus === 'revoked');
   const isLicenseLocked = Boolean(
-    systemConfig.requireLicenseToUse &&
-      profile.licenseStatus !== 'lifetime' &&
-      !profile.trialUnlocked &&
-      !isAdmin
+    !isAdmin &&
+      (isPausedSubscription ||
+        (systemConfig.requireLicenseToUse &&
+          profile.licenseStatus !== 'lifetime' &&
+          !profile.trialUnlocked))
   );
+  const aiLockedSections = new Set<AppSection>([
+    'clase',
+    'taller',
+    'evaluacion',
+    'presentacion',
+    'guia',
+    'calificador',
+    'asistente',
+  ]);
 
   const navGroups: Array<{
     title: string;
@@ -541,14 +572,18 @@ function AulaListaWorkspace() {
                     key={item.id}
                     type="button"
                     onClick={() => navigateTo(item.id)}
+                    style={active ? { backgroundColor: activeTheme.accentBg } : undefined}
                     className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
                       active
-                        ? 'bg-[#1D63FF] text-white'
+                        ? 'text-white shadow-xs'
                         : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
                     }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.label}</span>
+                    <span className="truncate flex-1 text-left">{item.label}</span>
+                    {isLicenseLocked && aiLockedSections.has(item.id) && (
+                      <Lock className="w-3.5 h-3.5 text-amber-300/80 shrink-0" />
+                    )}
                   </button>
                 );
               })}
@@ -567,10 +602,12 @@ function AulaListaWorkspace() {
             </span>
           </div>
           <p className="text-[11px] text-blue-200/75 mt-1 truncate">
-            {profile.licenseStatus === 'lifetime'
-              ? 'Licencia Vitalicia Personal'
+            {isPausedSubscription
+              ? 'Plan pausado · Estudiantes activos'
+              : profile.licenseStatus === 'lifetime'
+              ? 'Suscripción Mensual Activa'
               : isLicenseLocked
-              ? 'Requiere código personal'
+              ? 'Requiere código de acceso'
               : 'Plan de prueba'}
           </p>
           {profile.email && (
@@ -585,9 +622,28 @@ function AulaListaWorkspace() {
   );
 
   return (
-    <div className="min-h-screen bg-[#F7F9FC] text-[#0F172A] flex">
+    <div className="min-h-screen bg-[#F7F9FC] text-[#0F172A] flex relative">
+      {/* Subtle Full-Bleed Academic Photographic Backdrop behind Workspace */}
+      {activeTheme.imageUrl && (
+        <div
+          className="fixed inset-0 lg:left-64 pointer-events-none z-0 overflow-hidden print:hidden"
+          aria-hidden="true"
+        >
+          <img
+            src={activeTheme.imageUrl}
+            alt=""
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover scale-[1.01]"
+          />
+          <div className={`absolute inset-0 ${activeTheme.workspaceVeilClass}`} />
+        </div>
+      )}
+
       {/* Desktop Fixed Sidebar */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-[#0B1F3A] text-white z-30 border-r border-white/10">
+      <aside
+        style={{ backgroundColor: activeTheme.sidebarBg }}
+        className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 text-white z-30 border-r border-white/10 transition-colors duration-300"
+      >
         {renderSidebarNav()}
       </aside>
 
@@ -598,16 +654,19 @@ function AulaListaWorkspace() {
             className="fixed inset-0 bg-[#061325]/60 backdrop-blur-xs"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative w-72 max-w-[85vw] bg-[#0B1F3A] text-white h-full z-10 shadow-2xl">
+          <aside
+            style={{ backgroundColor: activeTheme.sidebarBg }}
+            className="relative w-72 max-w-[85vw] text-white h-full z-10 shadow-2xl"
+          >
             {renderSidebarNav()}
           </aside>
         </div>
       )}
 
       {/* Main Content Shell */}
-      <div className="flex-1 flex flex-col lg:pl-64 min-w-0">
+      <div className="flex-1 flex flex-col lg:pl-64 min-w-0 relative z-10">
         {/* Top Workspace Header */}
-        <header className="sticky top-0 z-20 h-14 lg:h-16 bg-white/95 backdrop-blur border-b border-slate-200 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4">
+        <header className="sticky top-0 z-20 h-14 lg:h-16 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 print:hidden">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -630,6 +689,15 @@ function AulaListaWorkspace() {
           </div>
 
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={() => setThemePickerOpen(true)}
+              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
+              title="Cambiar fondo y paleta de colores"
+            >
+              <Palette className="w-3.5 h-3.5 text-[#1D63FF]" />
+              <span className="hidden sm:inline">Fondos</span>
+            </button>
             {isAdmin && (
               <button
                 type="button"
@@ -649,7 +717,10 @@ function AulaListaWorkspace() {
               onClick={() => navigateTo('perfil')}
               className="inline-flex items-center gap-2.5 px-2.5 sm:px-3 py-1.5 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer"
             >
-              <span className="w-7 h-7 rounded-lg bg-[#0B1F3A] text-white text-xs font-bold flex items-center justify-center shrink-0">
+              <span
+                style={{ backgroundColor: activeTheme.sidebarBg }}
+                className="w-7 h-7 rounded-lg text-white text-xs font-bold flex items-center justify-center shrink-0"
+              >
                 {(profile.displayName || 'D').charAt(0).toUpperCase()}
               </span>
               <span className="hidden sm:inline text-xs font-semibold text-[#0B1F3A] max-w-[140px] truncate">
@@ -697,6 +768,7 @@ function AulaListaWorkspace() {
                 profile={profile}
                 systemConfig={systemConfig}
                 initialCode={pendingLicenseCode}
+                onNavigate={navigateTo}
                 onActivated={async () => {
                   setPendingLicenseCode(null);
                   await refreshProfileAndConfig(user);
@@ -721,6 +793,7 @@ function AulaListaWorkspace() {
                 profile={profile}
                 systemConfig={systemConfig}
                 initialCode={pendingLicenseCode}
+                onNavigate={navigateTo}
                 onActivated={async () => {
                   setPendingLicenseCode(null);
                   await refreshProfileAndConfig(user);
@@ -745,6 +818,7 @@ function AulaListaWorkspace() {
                 profile={profile}
                 systemConfig={systemConfig}
                 initialCode={pendingLicenseCode}
+                onNavigate={navigateTo}
                 onActivated={async () => {
                   setPendingLicenseCode(null);
                   await refreshProfileAndConfig(user);
@@ -778,6 +852,8 @@ function AulaListaWorkspace() {
               systemConfig={systemConfig}
               serverTime={serverTime}
               materialsCount={materials.length}
+              selectedThemeId={themeId}
+              onSelectTheme={handleSelectTheme}
               onProfileRefresh={() => refreshProfileAndConfig(user)}
               onSignOut={handleSignOut}
             />
@@ -798,6 +874,13 @@ function AulaListaWorkspace() {
             />
           )}
         </main>
+
+        <ThemePickerModal
+          open={themePickerOpen}
+          selectedThemeId={themeId}
+          onSelectTheme={handleSelectTheme}
+          onClose={() => setThemePickerOpen(false)}
+        />
 
         {/* Mobile Bottom Thumb Navigation (Compact <= 56px, respects 15% mobile sticky cap) */}
         <nav

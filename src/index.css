@@ -59,3 +59,36 @@
 ::-webkit-scrollbar-thumb:hover {
   background: rgba(11, 31, 58, 0.34);
 }
+
+@media print {
+  @page {
+    margin: 1.5cm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  article p,
+  section p,
+  main p {
+    text-align: justify;
+    hyphens: auto;
+    orphans: 3;
+    widows: 3;
+  }
+
+  h1, h2, h3, h4 {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  table, tr, section > div {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}
+

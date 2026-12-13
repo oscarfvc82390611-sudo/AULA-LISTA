@@ -25,6 +25,7 @@ import {
 } from '../constants/education';
 import type {
   ActivityConfig,
+  AdminClientRecord,
   AssistantMessage,
   CommercialLicense,
   EducationalMaterial,
@@ -429,7 +430,7 @@ export async function activateOfficialTrialLink(
     return {
       profile,
       unlocked: false,
-      message: 'Este enlace de prueba gratuita ya no está activo. Solicita uno vigente o tu licencia vitalicia al 310 570 5568.',
+      message: 'Este enlace de prueba gratuita ya no está activo. Solicita uno vigente o tu Plan Mensual Docente al 310 570 5568.',
     };
   }
 
@@ -590,7 +591,7 @@ export async function redeemLicenseCode(
       type: license.type,
       message:
         license.type === 'lifetime'
-          ? `¡Licencia Vitalicia Personal activada! Dispones de ${license.monthlyLimit} generaciones mensuales con renovación automática cada mes${
+          ? `¡Plan Mensual Docente activado! Dispones de ${license.monthlyLimit} generaciones mensuales con renovación automática cada mes${
               license.bonusCredits > 0 ? ` + ${license.bonusCredits} créditos extra` : ''
             }.`
           : `¡Paquete de generaciones activado! Se sumaron ${license.bonusCredits} generaciones adicionales a tu cuenta.`,
@@ -1015,3 +1016,134 @@ export async function adminSyncAllLifetimeRenewals(
 
   return { syncedCount, currentCycleKey: authoritativeCycle };
 }
+
+// ============================================================
+// ADMIN-ONLY CLIENT SUBSCRIPTION DATABASE (/adminClients)
+// ============================================================
+
+function sanitizePaidMonths(months: string[]): string[] {
+  const valid = months
+    .map((m) => m.trim())
+    .filter((m) => /^20[2-9][0-9]-(0[1-9]|1[0-2])$/.test(m));
+  return Array.from(new Set(valid)).sort().slice(0, 60);
+}
+
+export async function adminListClients(): Promise<AdminClientRecord[]> {
+  const path = 'adminClients';
+  try {
+    const q = query(collection(db, path), limit(300));
+    const snap = await getDocs(q);
+    const list = snap.docs.map((d) => d.data() as AdminClientRecord);
+    return list.sort((a, b) => a.fullName.localeCompare(b.fullName, 'es'));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function adminUpsertClient(
+  adminUid: string,
+  params: {
+    id?: string;
+    linkedUid?: string;
+    fullName: string;
+    email: string;
+    phone: string;
+    institution: string;
+    active: boolean;
+    monthlyFeeCop: number;
+    paymentMethod: PaymentMethod;
+    paidMonths: string[];
+    notes: string;
+    syncUserAccount?: boolean;
+    existingUserMonthlyLimit?: number;
+    defaultMonthlyLimit?: number;
+    serverCycleKey?: string;
+  }
+): Promise<AdminClientRecord> {
+  const isUpdate = Boolean(params.id);
+  const clientId = params.id ? sanitizeId(params.id) : generateId('cli');
+  const path = `adminClients/${clientId}`;
+  const cleanPaidMonths = sanitizePaidMonths(params.paidMonths);
+  const cleanLinkedUid = sanitizeId(params.linkedUid || '');
+  const cleanFee = Math.max(0, Math.min(50000000, Math.round(params.monthlyFeeCop || 0)));
+
+  try {
+    const batch = writeBatch(db);
+    const clientRef = doc(db, 'adminClients', clientId);
+
+    if (isUpdate) {
+      batch.update(clientRef, {
+        linkedUid: cleanLinkedUid,
+        fullName: params.fullName.trim().slice(0, 140) || 'Cliente',
+        email: params.email.trim().toLowerCase().slice(0, 200),
+        phone: params.phone.trim().slice(0, 40),
+        institution: params.institution.trim().slice(0, 160),
+        active: Boolean(params.active),
+        monthlyFeeCop: cleanFee,
+        paymentMethod: params.paymentMethod || 'Nequi',
+        paidMonths: cleanPaidMonths,
+        notes: params.notes.trim().slice(0, 500),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      batch.set(clientRef, {
+        id: clientId,
+        linkedUid: cleanLinkedUid,
+        fullName: params.fullName.trim().slice(0, 140) || 'Cliente',
+        email: params.email.trim().toLowerCase().slice(0, 200),
+        phone: params.phone.trim().slice(0, 40),
+        institution: params.institution.trim().slice(0, 160),
+        active: Boolean(params.active),
+        monthlyFeeCop: cleanFee,
+        paymentMethod: params.paymentMethod || 'Nequi',
+        paidMonths: cleanPaidMonths,
+        notes: params.notes.trim().slice(0, 500),
+        createdByUid: adminUid,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    if (params.syncUserAccount && cleanLinkedUid) {
+      const userRef = doc(db, 'users', cleanLinkedUid);
+      if (params.active) {
+        const cycle =
+          params.serverCycleKey && /^20[2-9][0-9]-(0[1-9]|1[0-2])$/.test(params.serverCycleKey)
+            ? params.serverCycleKey
+            : getCurrentCycleKey();
+        const targetLimit = Math.max(
+          params.existingUserMonthlyLimit || 0,
+          params.defaultMonthlyLimit || DEFAULT_SYSTEM_CONFIG.lifetimeMonthlyLimit
+        );
+        batch.update(userRef, {
+          licenseStatus: 'lifetime',
+          aiMonthlyLimit: Math.max(10, Math.min(10000, Math.round(targetLimit))),
+          usageCycleKey: cycle,
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        batch.update(userRef, {
+          licenseStatus: 'revoked',
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await batch.commit();
+    const snap = await getDoc(clientRef);
+    return snap.data() as AdminClientRecord;
+  } catch (error) {
+    handleFirestoreError(error, isUpdate ? OperationType.UPDATE : OperationType.CREATE, path);
+  }
+}
+
+export async function adminDeleteClient(clientId: string): Promise<void> {
+  const cleanId = sanitizeId(clientId);
+  const path = `adminClients/${cleanId}`;
+  try {
+    await deleteDoc(doc(db, 'adminClients', cleanId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+

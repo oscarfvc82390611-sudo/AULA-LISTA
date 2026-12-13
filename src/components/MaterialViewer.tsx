@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   FileDown,
+  FileSpreadsheet,
   Loader2,
   Maximize2,
   Minimize2,
@@ -19,7 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { MODULE_METADATA } from '../constants/education';
-import { exportMaterialToPdf, exportMaterialToWord } from '../services/documentExporter';
+import { exportMaterialToExcel, exportMaterialToPdf, exportMaterialToWord } from '../services/documentExporter';
 import { getOrCreateEvaluationQr, renderQrCodeDataUrl } from '../services/qrSecurityService';
 import type {
   ActivityConfig,
@@ -101,7 +102,7 @@ export const MaterialViewer: React.FC<MaterialViewerProps> = ({
   const [showSolutions, setShowSolutions] = useState(true);
   const [includeSolutionsInExport, setIncludeSolutionsInExport] = useState(true);
   const [includeQrInExport, setIncludeQrInExport] = useState(true);
-  const [exporting, setExporting] = useState<'word' | 'pdf' | null>(null);
+  const [exporting, setExporting] = useState<'word' | 'pdf' | 'excel' | null>(null);
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [editTitle, setEditTitle] = useState(content.title || config.topic);
@@ -190,13 +191,13 @@ export const MaterialViewer: React.FC<MaterialViewerProps> = ({
     }
   };
 
-  const handleExport = async (format: 'word' | 'pdf') => {
+  const handleExport = async (format: 'word' | 'pdf' | 'excel') => {
     setExporting(format);
     setExportMessage(null);
     try {
       let qrCodeDataUrl: string | undefined;
       let qrCodeToken: string | undefined;
-      if (moduleType === 'evaluacion' && includeQrInExport && materialId && ownerId) {
+      if (moduleType === 'evaluacion' && includeQrInExport && materialId && ownerId && format !== 'excel') {
         const qrInfo = await ensureEvaluationQr().catch(() => null);
         if (qrInfo) {
           qrCodeDataUrl = qrInfo.dataUrl;
@@ -218,15 +219,20 @@ export const MaterialViewer: React.FC<MaterialViewerProps> = ({
         await exportMaterialToWord(options);
         setExportMessage(
           qrCodeToken
-            ? `Documento Word (.docx) descargado con portada, tablas y QR docente (${qrCodeToken}).`
-            : 'Documento Word (.docx) descargado con portada y tablas.'
+            ? `Documento Word (.docx) descargado justificado, paginado y listo para imprimir con QR docente (${qrCodeToken}).`
+            : 'Documento Word (.docx) descargado justificado, paginado y listo para imprimir.'
         );
-      } else {
+      } else if (format === 'pdf') {
         await exportMaterialToPdf(options);
         setExportMessage(
           qrCodeToken
-            ? `Documento PDF descargado listo para imprimir con QR docente (${qrCodeToken}).`
-            : 'Documento PDF descargado listo para imprimir.'
+            ? `Documento PDF descargado justificado y listo para imprimir con QR docente (${qrCodeToken}).`
+            : 'Documento PDF descargado justificado y listo para imprimir.'
+        );
+      } else {
+        await exportMaterialToExcel(options);
+        setExportMessage(
+          'Libro de Excel (.xlsx) descargado con texto justificado, filas ajustadas y configuración lista para imprimir.'
         );
       }
     } catch (err) {
@@ -465,6 +471,16 @@ export const MaterialViewer: React.FC<MaterialViewerProps> = ({
           >
             <Download className="w-4 h-4" />
             <span>{exporting === 'pdf' ? 'Generando PDF...' : 'Exportar a PDF'}</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={exporting !== null}
+            onClick={() => handleExport('excel')}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#047857] text-white text-xs font-semibold hover:bg-[#065F46] disabled:opacity-60 whitespace-nowrap cursor-pointer"
+          >
+            <FileSpreadsheet className="w-4 h-4" />
+            <span>{exporting === 'excel' ? 'Generando Excel...' : 'Exportar a Excel (.xlsx)'}</span>
           </button>
 
           {moduleType === 'presentacion' && (
