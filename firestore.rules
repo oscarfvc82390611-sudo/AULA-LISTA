@@ -778,5 +778,137 @@ service cloud.firestore {
 
       allow delete: if false;
     }
+
+    // ============================================================
+    // 13 & 14. STUDENT ORGANIZER — COURSES, GRADES, ATTENDANCE & BIRTHDAYS
+    // Strictly Private per Teacher (PII Isolated, Zero Cross-Teacher Leakage)
+    // ============================================================
+
+    function isValidBoundedMapList(listVal, maxItems) {
+      return listVal is list
+        && listVal.size() <= maxItems
+        && (listVal.size() == 0 || listVal[0] is map);
+    }
+
+    function isValidStudentCourse(data) {
+      return data.keys().hasAll([
+          'ownerId', 'name', 'subject', 'level', 'academicYear',
+          'passingGrade', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'name', 'subject', 'level', 'academicYear',
+          'passingGrade', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidString(data.name, 1, 80)
+        && isValidString(data.subject, 1, 100)
+        && isValidString(data.level, 1, 80)
+        && isValidString(data.academicYear, 4, 20)
+        && data.passingGrade is number && data.passingGrade >= 1 && data.passingGrade <= 5
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStudentRecord(data) {
+      return data.keys().hasAll([
+          'ownerId', 'courseId', 'fullName', 'documentId', 'birthDate',
+          'email', 'phone', 'guardianName', 'guardianRelation', 'guardianPhone',
+          'guardianEmail', 'notes', 'grades', 'attendance', 'observations',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'courseId', 'fullName', 'documentId', 'birthDate',
+          'email', 'phone', 'guardianName', 'guardianRelation', 'guardianPhone',
+          'guardianEmail', 'notes', 'grades', 'attendance', 'observations',
+          'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && isValidId(data.courseId)
+        && isValidString(data.fullName, 1, 140)
+        && isValidString(data.documentId, 0, 40)
+        && isValidString(data.birthDate, 0, 10)
+        && data.birthDate.matches('^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$')
+        && isValidString(data.email, 0, 200)
+        && isValidString(data.phone, 0, 40)
+        && isValidString(data.guardianName, 0, 140)
+        && isValidString(data.guardianRelation, 0, 40)
+        && isValidString(data.guardianPhone, 0, 40)
+        && isValidString(data.guardianEmail, 0, 200)
+        && isValidString(data.notes, 0, 1500)
+        && isValidBoundedMapList(data.grades, 120)
+        && isValidBoundedMapList(data.attendance, 250)
+        && isValidBoundedMapList(data.observations, 100)
+        && data.status in ['activo', 'retirado']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 13. /studentCourses/{courseId} — Strictly Private Teacher Courses
+    match /studentCourses/{courseId} {
+      allow get: if isValidId(courseId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isValidId(courseId)
+        && isSignedIn()
+        && isValidStudentCourse(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+
+      allow update: if isValidId(courseId)
+        && isSignedIn()
+        && isValidStudentCourse(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'subject', 'level', 'academicYear', 'passingGrade', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(courseId) && isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+
+    // 14. /students/{studentId} — Strictly Private Student Records (PII Isolated to Owner)
+    match /students/{studentId} {
+      allow get: if isValidId(studentId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isValidId(studentId)
+        && isSignedIn()
+        && isValidStudentRecord(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/studentCourses/$(incoming().courseId))
+        && get(/databases/$(database)/documents/studentCourses/$(incoming().courseId)).data.ownerId == request.auth.uid;
+
+      allow update: if isValidId(studentId)
+        && isSignedIn()
+        && isValidStudentRecord(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/studentCourses/$(incoming().courseId))
+        && get(/databases/$(database)/documents/studentCourses/$(incoming().courseId)).data.ownerId == request.auth.uid
+        && (
+          // Action A: Update student profile & guardian contact information
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'courseId', 'fullName', 'documentId', 'birthDate', 'email', 'phone',
+            'guardianName', 'guardianRelation', 'guardianPhone', 'guardianEmail',
+            'notes', 'status', 'updatedAt'
+          ])
+          // Action B: Update grades list
+          || incoming().diff(existing()).affectedKeys().hasOnly(['grades', 'updatedAt'])
+          // Action C: Update attendance list
+          || incoming().diff(existing()).affectedKeys().hasOnly(['attendance', 'updatedAt'])
+          // Action D: Update observations list
+          || incoming().diff(existing()).affectedKeys().hasOnly(['observations', 'updatedAt'])
+        );
+
+      allow delete: if isValidId(studentId) && isSignedIn() && existing().ownerId == request.auth.uid;
+    }
   }
 }

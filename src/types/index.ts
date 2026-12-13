@@ -26,6 +26,7 @@ export type AppSection =
   | 'presentacion'
   | 'guia'
   | 'calificador'
+  | 'estudiantes'
   | 'asistente'
   | 'biblioteca'
   | 'perfil'
@@ -389,4 +390,86 @@ export interface AiGradeResponse {
   overallFeedback: string;
   itemResults: GradingItemResult[];
 }
+
+// ============================================================
+// STUDENT ORGANIZER, GRADEBOOK, ATTENDANCE & BIRTHDAYS
+// ============================================================
+
+export type GradeCategory =
+  | 'examen'
+  | 'evaluacion'
+  | 'tarea'
+  | 'taller'
+  | 'quiz'
+  | 'participacion'
+  | 'proyecto';
+
+export type AcademicPeriod = 'P1' | 'P2' | 'P3' | 'P4';
+
+export type AttendanceStatus = 'presente' | 'ausente' | 'tardanza' | 'excusa';
+
+export type ObservationType = 'academica' | 'convivencia' | 'positiva' | 'acudiente';
+
+export type AcademicStanding = 'superior' | 'aprobado' | 'riesgo' | 'perdiendo' | 'sin_notas';
+
+export interface StudentCourse {
+  id: string;
+  ownerId: string;
+  name: string;
+  subject: string;
+  level: string;
+  academicYear: string;
+  passingGrade: number;
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface StudentGradeEntry {
+  id: string;
+  title: string;
+  category: GradeCategory;
+  period: AcademicPeriod;
+  score: number;
+  weight: number;
+  date: string;
+  comment: string;
+  sourceQrRecordId?: string;
+}
+
+export interface StudentAttendanceEntry {
+  id: string;
+  date: string;
+  status: AttendanceStatus;
+  note: string;
+}
+
+export interface StudentObservationEntry {
+  id: string;
+  date: string;
+  type: ObservationType;
+  text: string;
+}
+
+export interface StudentRecord {
+  id: string;
+  ownerId: string;
+  courseId: string;
+  fullName: string;
+  documentId: string;
+  birthDate: string;
+  email: string;
+  phone: string;
+  guardianName: string;
+  guardianRelation: string;
+  guardianPhone: string;
+  guardianEmail: string;
+  notes: string;
+  grades: StudentGradeEntry[];
+  attendance: StudentAttendanceEntry[];
+  observations: StudentObservationEntry[];
+  status: 'activo' | 'retirado';
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
 

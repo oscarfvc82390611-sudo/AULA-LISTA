@@ -13,6 +13,7 @@ import {
   Presentation,
   QrCode,
   ShieldCheck,
+  Users,
 } from 'lucide-react';
 import {
   formatCop,
@@ -257,30 +258,56 @@ export const DashboardHome: React.FC<DashboardHomeProps> = ({
           })}
         </div>
 
-        {/* Protected Calificador IA Quick Banner */}
-        <button
-          type="button"
-          onClick={() => onNavigate('calificador')}
-          className="mt-4 w-full group text-left bg-white border border-slate-200 hover:border-[#0891B2] rounded-2xl p-5 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer"
-        >
-          <div className="flex items-start gap-4">
-            <div className="w-11 h-11 rounded-xl bg-[#0B1F3A] text-[#06B6D4] flex items-center justify-center shrink-0">
-              <QrCode className="w-5 h-5" />
+        {/* Quick Operational Banners: Students Organizer + Calificador IA */}
+        <div className="mt-4 grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <button
+            type="button"
+            onClick={() => onNavigate('estudiantes')}
+            className="w-full group text-left bg-white border border-slate-200 hover:border-[#1D63FF] rounded-2xl p-5 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer"
+          >
+            <div className="flex items-start gap-4">
+              <div className="w-11 h-11 rounded-xl bg-[#0B1F3A] text-[#DFB75B] flex items-center justify-center shrink-0">
+                <Users className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-display text-base font-bold text-[#0B1F3A]">
+                  Mis Estudiantes, Notas y Cumpleaños
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 mt-0.5 leading-relaxed">
+                  Un registro integral por alumno: acudiente, notas con porcentajes, asistencia, alertas de quién va perdiendo y reportes en PDF, Word y Excel.
+                </p>
+              </div>
             </div>
-            <div>
-              <h3 className="font-display text-base font-bold text-[#0B1F3A]">
-                Calificador IA · Protección QR
-              </h3>
-              <p className="text-xs sm:text-sm text-slate-600 mt-0.5 leading-relaxed">
-                Escanea códigos QR exclusivos de tus evaluaciones con tu PIN privado, califica entregas con IA y consulta tu auditoría de seguridad.
-              </p>
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#1D63FF] whitespace-nowrap shrink-0">
+              <span>Abrir planilla</span>
+              <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onNavigate('calificador')}
+            className="w-full group text-left bg-white border border-slate-200 hover:border-[#0891B2] rounded-2xl p-5 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-4 cursor-pointer"
+          >
+            <div className="flex items-start gap-4">
+              <div className="w-11 h-11 rounded-xl bg-[#0B1F3A] text-[#06B6D4] flex items-center justify-center shrink-0">
+                <QrCode className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-display text-base font-bold text-[#0B1F3A]">
+                  Calificador IA · Protección QR
+                </h3>
+                <p className="text-xs sm:text-sm text-slate-600 mt-0.5 leading-relaxed">
+                  Escanea códigos QR exclusivos de tus evaluaciones con tu PIN privado, califica entregas con IA y consulta tu auditoría de seguridad.
+                </p>
+              </div>
             </div>
-          </div>
-          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0891B2] whitespace-nowrap shrink-0">
-            <span>Abrir Calificador</span>
-            <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
-          </span>
-        </button>
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0891B2] whitespace-nowrap shrink-0">
+              <span>Abrir Calificador</span>
+              <ArrowRight className="w-4 h-4 transition-transform group-hover:translate-x-0.5" />
+            </span>
+          </button>
+        </div>
       </section>
 
       {/* Recent Materials from Private Library */}

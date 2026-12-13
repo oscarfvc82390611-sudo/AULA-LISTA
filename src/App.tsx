@@ -18,6 +18,7 @@ import {
   Shield,
   Smartphone,
   User as UserIcon,
+  Users,
   X,
 } from 'lucide-react';
 import { DEFAULT_SYSTEM_CONFIG } from './constants/education';
@@ -59,6 +60,7 @@ import { ModuleGenerator } from './components/ModuleGenerator';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ProfileView } from './components/ProfileView';
 import { StudentQrNoticeView } from './components/StudentQrNoticeView';
+import { StudentsOrganizerView } from './components/StudentsOrganizerView';
 import { SupportView } from './components/SupportView';
 
 const SECTION_LABELS: Record<AppSection, string> = {
@@ -69,6 +71,7 @@ const SECTION_LABELS: Record<AppSection, string> = {
   presentacion: 'Presentaciones',
   guia: 'Guías de Aprendizaje',
   calificador: 'Calificador IA (QR)',
+  estudiantes: 'Mis Estudiantes y Notas',
   asistente: 'Asistente Educativo IA',
   biblioteca: 'Mi Biblioteca',
   perfil: 'Mi Perfil',
@@ -316,8 +319,9 @@ function AulaListaWorkspace() {
       ) {
         setAuthError('Inicio de sesión cancelado. Intenta nuevamente cuando estés listo.');
       } else if (code === 'auth/unauthorized-domain' || msg.includes('unauthorized-domain')) {
+        const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
         setAuthError(
-          'Este dominio web aún no está autorizado en Firebase Authentication. Agrégalo en Dominios autorizados (solo el dominio, sin https://) para habilitar el ingreso con Google.'
+          `El dominio "${currentHost}" aún no está autorizado en Firebase Authentication. Agrégalo exactamente así (sin https:// ni barras) en Firebase → Authentication → Settings → Dominios autorizados.`
         );
       } else if (code === 'auth/popup-blocked' || msg.includes('popup-blocked')) {
         setAuthError(
@@ -458,6 +462,7 @@ function AulaListaWorkspace() {
     {
       title: 'Mi Espacio',
       items: [
+        { id: 'estudiantes', label: 'Estudiantes y Notas', icon: Users },
         { id: 'biblioteca', label: 'Mi Biblioteca', icon: FolderOpen },
         { id: 'perfil', label: 'Mi Perfil', icon: UserIcon },
         { id: 'soporte', label: 'Contacto y Soporte', icon: Headphones },
@@ -724,6 +729,8 @@ function AulaListaWorkspace() {
               />
             ))}
 
+          {section === 'estudiantes' && <StudentsOrganizerView profile={profile} />}
+
           {section === 'biblioteca' && (
             <LibraryView
               profile={profile}
@@ -772,7 +779,7 @@ function AulaListaWorkspace() {
             [
               { id: 'inicio', label: 'Inicio', icon: Home },
               { id: 'clase', label: 'Clases', icon: BookOpen },
-              { id: 'asistente', label: 'Asistente', icon: MessageSquare },
+              { id: 'estudiantes', label: 'Estudiantes', icon: Users },
               { id: 'biblioteca', label: 'Biblioteca', icon: FolderOpen },
             ] as const
           ).map((item) => {

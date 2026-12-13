@@ -336,6 +336,76 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["ownerId", "eventType", "severity", "qrToken", "details", "createdAt"]
+    },
+    "StudentCourse": {
+      "title": "StudentCourse",
+      "description": "Teacher-private class group or academic course used to organize students, grades, attendance, and birthdays.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "level": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "passingGrade": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "subject",
+        "level",
+        "academicYear",
+        "passingGrade",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentRecord": {
+      "title": "StudentRecord",
+      "description": "Teacher-private comprehensive student profile including guardian contact info, birthday, weighted grades, attendance log, and pedagogical observations.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "courseId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "documentId": { "type": "string", "maxLength": 40 },
+        "birthDate": { "type": "string", "maxLength": 10, "pattern": "^(|[0-9]{4}-[0-9]{2}-[0-9]{2})$" },
+        "email": { "type": "string", "maxLength": 200 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "guardianName": { "type": "string", "maxLength": 140 },
+        "guardianRelation": { "type": "string", "maxLength": 40 },
+        "guardianPhone": { "type": "string", "maxLength": 40 },
+        "guardianEmail": { "type": "string", "maxLength": 200 },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "grades": { "type": "array", "description": "Up to 120 weighted grade entries (exams, evaluations, tasks, workshops, quizzes)." },
+        "attendance": { "type": "array", "description": "Up to 250 daily attendance entries." },
+        "observations": { "type": "array", "description": "Up to 100 pedagogical and guardian communication observations." },
+        "status": { "type": "string", "enum": ["activo", "retirado"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "courseId",
+        "fullName",
+        "documentId",
+        "birthDate",
+        "email",
+        "phone",
+        "guardianName",
+        "guardianRelation",
+        "guardianPhone",
+        "guardianEmail",
+        "notes",
+        "grades",
+        "attendance",
+        "observations",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -386,6 +456,14 @@
     "/adminSecurity/{adminUid}": {
       "schema": { "$ref": "#/entities/AdminSecurityConfig" },
       "description": "Strictly private administrator passkey hash and lockout state."
+    },
+    "/studentCourses/{courseId}": {
+      "schema": { "$ref": "#/entities/StudentCourse" },
+      "description": "Strictly private teacher class groups and academic courses."
+    },
+    "/students/{studentId}": {
+      "schema": { "$ref": "#/entities/StudentRecord" },
+      "description": "Strictly private student profiles, guardian contacts, birthdays, grades, attendance, and observations."
     }
   }
 }
