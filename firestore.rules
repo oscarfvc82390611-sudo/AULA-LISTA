@@ -820,7 +820,7 @@ service cloud.firestore {
           'ownerId', 'courseId', 'fullName', 'documentId', 'birthDate',
           'email', 'phone', 'guardianName', 'guardianRelation', 'guardianPhone',
           'guardianEmail', 'notes', 'grades', 'attendance', 'observations',
-          'status', 'createdAt', 'updatedAt'
+          'status', 'reportShareToken', 'reportShareEnabled', 'createdAt', 'updatedAt'
         ])
         && isValidId(data.ownerId)
         && isValidId(data.courseId)
@@ -839,6 +839,8 @@ service cloud.firestore {
         && isValidBoundedMapList(data.attendance, 250)
         && isValidBoundedMapList(data.observations, 100)
         && data.status in ['activo', 'retirado']
+        && (!('reportShareToken' in data) || (isValidString(data.reportShareToken, 0, 40) && data.reportShareToken.matches('^(|REP-[A-Z0-9]{24,36})$')))
+        && (!('reportShareEnabled' in data) || data.reportShareEnabled is bool)
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -898,7 +900,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'courseId', 'fullName', 'documentId', 'birthDate', 'email', 'phone',
             'guardianName', 'guardianRelation', 'guardianPhone', 'guardianEmail',
-            'notes', 'status', 'updatedAt'
+            'notes', 'status', 'reportShareToken', 'reportShareEnabled', 'updatedAt'
           ])
           // Action B: Update grades list
           || incoming().diff(existing()).affectedKeys().hasOnly(['grades', 'updatedAt'])
@@ -906,9 +908,126 @@ service cloud.firestore {
           || incoming().diff(existing()).affectedKeys().hasOnly(['attendance', 'updatedAt'])
           // Action D: Update observations list
           || incoming().diff(existing()).affectedKeys().hasOnly(['observations', 'updatedAt'])
+          // Action E: Assign, toggle, or rotate student individual QR report token
+          || incoming().diff(existing()).affectedKeys().hasOnly(['reportShareToken', 'reportShareEnabled', 'updatedAt'])
         );
 
       allow delete: if isValidId(studentId) && isSignedIn() && existing().ownerId == request.auth.uid;
+    }
+
+    // ============================================================
+    // 15. /studentReportCards/{shareToken} — Zero-Leak Individual Student QR Report
+    // PII-Free Snapshot: Never Exposes Class Roster, Other Students, or Private Contacts
+    // ============================================================
+
+    function isValidReportShareToken(token) {
+      return token is string
+        && token.size() >= 28
+        && token.size() <= 40
+        && token.matches('^REP-[A-Z0-9]{24,36}$');
+    }
+
+    function isValidPeriodAvgMap(m) {
+      return m is map
+        && m.keys().hasAll(['P1', 'P2', 'P3', 'P4'])
+        && m.keys().hasOnly(['P1', 'P2', 'P3', 'P4'])
+        && m.P1 is number && m.P1 >= -1 && m.P1 <= 5
+        && m.P2 is number && m.P2 >= -1 && m.P2 <= 5
+        && m.P3 is number && m.P3 >= -1 && m.P3 <= 5
+        && m.P4 is number && m.P4 >= -1 && m.P4 <= 5;
+    }
+
+    function isValidAttendanceSummaryMap(m) {
+      return m is map
+        && m.keys().hasAll(['total', 'present', 'absent', 'late', 'excused', 'attendancePct'])
+        && m.keys().hasOnly(['total', 'present', 'absent', 'late', 'excused', 'attendancePct'])
+        && m.total is int && m.total >= 0 && m.total <= 500
+        && m.present is int && m.present >= 0 && m.present <= 500
+        && m.absent is int && m.absent >= 0 && m.absent <= 500
+        && m.late is int && m.late >= 0 && m.late <= 500
+        && m.excused is int && m.excused >= 0 && m.excused <= 500
+        && m.attendancePct is number && m.attendancePct >= -1 && m.attendancePct <= 100;
+    }
+
+    function isValidStudentReportCard(data, expectedToken) {
+      return data.keys().hasAll([
+          'shareToken', 'studentId', 'ownerId', 'active', 'studentName',
+          'courseName', 'subject', 'level', 'academicYear', 'institution',
+          'teacherName', 'passingGrade', 'hasAverage', 'average', 'standing',
+          'evaluatedWeight', 'periodAverages', 'grades', 'attendanceSummary',
+          'recentAttendance', 'observations', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'shareToken', 'studentId', 'ownerId', 'active', 'studentName',
+          'courseName', 'subject', 'level', 'academicYear', 'institution',
+          'teacherName', 'passingGrade', 'hasAverage', 'average', 'standing',
+          'evaluatedWeight', 'periodAverages', 'grades', 'attendanceSummary',
+          'recentAttendance', 'observations', 'createdAt', 'updatedAt'
+        ])
+        && isValidReportShareToken(data.shareToken)
+        && data.shareToken == expectedToken
+        && isValidId(data.studentId)
+        && isValidId(data.ownerId)
+        && data.active is bool
+        && isValidString(data.studentName, 1, 140)
+        && isValidString(data.courseName, 1, 80)
+        && isValidString(data.subject, 1, 100)
+        && isValidString(data.level, 1, 80)
+        && isValidString(data.academicYear, 4, 20)
+        && isValidString(data.institution, 0, 160)
+        && isValidString(data.teacherName, 0, 120)
+        && data.passingGrade is number && data.passingGrade >= 1 && data.passingGrade <= 5
+        && data.hasAverage is bool
+        && data.average is number && data.average >= 0 && data.average <= 5
+        && data.standing in ['superior', 'aprobado', 'riesgo', 'perdiendo', 'sin_notas']
+        && data.evaluatedWeight is number && data.evaluatedWeight >= 0 && data.evaluatedWeight <= 1000
+        && isValidPeriodAvgMap(data.periodAverages)
+        && isValidBoundedMapList(data.grades, 120)
+        && isValidAttendanceSummaryMap(data.attendanceSummary)
+        && isValidBoundedMapList(data.recentAttendance, 60)
+        && isValidBoundedMapList(data.observations, 60)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /studentReportCards/{shareToken} {
+      // Single-document read strictly by cryptographically random token (zero roster enumeration)
+      allow get: if isValidReportShareToken(shareToken)
+        && (existing().active == true || (isSignedIn() && existing().ownerId == request.auth.uid));
+
+      // Zero unauthenticated listing — only the owning teacher can query their own cards
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isValidReportShareToken(shareToken)
+        && isSignedIn()
+        && isValidStudentReportCard(incoming(), shareToken)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId))
+        && get(/databases/$(database)/documents/students/$(incoming().studentId)).data.ownerId == request.auth.uid;
+
+      allow update: if isValidReportShareToken(shareToken)
+        && isSignedIn()
+        && isValidStudentReportCard(incoming(), shareToken)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().studentId == existing().studentId
+        && incoming().shareToken == existing().shareToken
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/students/$(incoming().studentId))
+        && get(/databases/$(database)/documents/students/$(incoming().studentId)).data.ownerId == request.auth.uid
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'active', 'studentName', 'courseName', 'subject', 'level', 'academicYear',
+          'institution', 'teacherName', 'passingGrade', 'hasAverage', 'average',
+          'standing', 'evaluatedWeight', 'periodAverages', 'grades',
+          'attendanceSummary', 'recentAttendance', 'observations', 'updatedAt'
+        ]);
+
+      allow delete: if isValidReportShareToken(shareToken)
+        && isSignedIn()
+        && existing().ownerId == request.auth.uid;
     }
   }
 }

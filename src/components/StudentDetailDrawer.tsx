@@ -1,22 +1,31 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
   Cake,
   CalendarCheck,
+  Check,
   CheckCircle2,
   ClipboardList,
+  Copy,
   Download,
   Edit3,
+  ExternalLink,
   FileSpreadsheet,
   FileText,
   GraduationCap,
+  Loader2,
+  Lock,
   Mail,
   MessageCircle,
+  PauseCircle,
   Phone,
+  PlayCircle,
   Plus,
   Printer,
   QrCode,
+  RefreshCw,
+  ShieldCheck,
   Trash2,
   UserCheck,
 } from 'lucide-react';
@@ -49,6 +58,17 @@ import {
   exportStudentReportToPdf,
   exportStudentReportToWord,
 } from '../services/studentReportExporter';
+import {
+  buildStudentReportUrl,
+  buildWhatsAppShareUrl,
+  ensureAndSyncStudentReportCard,
+  isValidReportShareToken,
+  regenerateStudentReportCardToken,
+  renderStudentQrDataUrl,
+  toggleStudentReportCardAccess,
+} from '../services/studentReportCardService';
+
+export type StudentDetailTab = 'notas' | 'asistencia' | 'observador' | 'qr';
 
 interface StudentDetailDrawerProps {
   student: StudentRecord;
@@ -58,15 +78,17 @@ interface StudentDetailDrawerProps {
   periodFilter: PeriodFilter;
   qrGradingRecords: GradingRecord[];
   saving: boolean;
+  initialTab?: StudentDetailTab;
   onBack: () => void;
   onEditStudent: (student: StudentRecord) => void;
   onDeleteStudent: (student: StudentRecord) => Promise<void>;
   onSaveGrades: (studentId: string, grades: StudentGradeEntry[]) => Promise<void>;
   onSaveAttendance: (studentId: string, attendance: StudentAttendanceEntry[]) => Promise<void>;
   onSaveObservations: (studentId: string, observations: StudentObservationEntry[]) => Promise<void>;
+  onStudentReportSynced: (updatedStudent: StudentRecord) => void;
 }
 
-type DetailTab = 'notas' | 'asistencia' | 'observador';
+type DetailTab = StudentDetailTab;
 
 export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
   student,
@@ -76,17 +98,151 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
   periodFilter,
   qrGradingRecords,
   saving,
+  initialTab = 'notas',
   onBack,
   onEditStudent,
   onDeleteStudent,
   onSaveGrades,
   onSaveAttendance,
   onSaveObservations,
+  onStudentReportSynced,
 }) => {
-  const [activeTab, setActiveTab] = useState<DetailTab>('notas');
+  const [activeTab, setActiveTab] = useState<DetailTab>(initialTab);
   const [localPeriod, setLocalPeriod] = useState<PeriodFilter>(periodFilter);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showQrImport, setShowQrImport] = useState(false);
+
+  // Individual Student QR Report State
+  const [qrDataUrl, setQrDataUrl] = useState<string>('');
+  const [qrSyncing, setQrSyncing] = useState(false);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [qrCopied, setQrCopied] = useState(false);
+  const [confirmRegenQr, setConfirmRegenQr] = useState(false);
+  const [qrStatusMsg, setQrStatusMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab, student.id]);
+
+  const syncAndRenderQr = useCallback(async () => {
+    setQrSyncing(true);
+    setQrError(null);
+    try {
+      const res = await ensureAndSyncStudentReportCard({
+        student,
+        course,
+        teacherName,
+        institution,
+      });
+      if (
+        res.shareToken !== student.reportShareToken ||
+        res.active !== (student.reportShareEnabled !== false)
+      ) {
+        onStudentReportSynced(res.updatedStudent);
+      }
+      const dataUrl = await renderStudentQrDataUrl(res.shareToken, 360);
+      setQrDataUrl(dataUrl);
+    } catch (err) {
+      setQrError(
+        err instanceof Error
+          ? err.message
+          : 'No fue posible sincronizar el código QR individual del estudiante.'
+      );
+    } finally {
+      setQrSyncing(false);
+    }
+  }, [student, course, teacherName, institution, onStudentReportSynced]);
+
+  useEffect(() => {
+    if (activeTab === 'qr') {
+      void syncAndRenderQr();
+    }
+  }, [activeTab, syncAndRenderQr]);
+
+  const activeShareToken = isValidReportShareToken(student.reportShareToken)
+    ? student.reportShareToken
+    : null;
+  const isQrActive = student.reportShareEnabled !== false;
+  const studentReportUrl = activeShareToken ? buildStudentReportUrl(activeShareToken) : '';
+
+  const handleCopyReportLink = async () => {
+    if (!studentReportUrl) return;
+    try {
+      await navigator.clipboard.writeText(studentReportUrl);
+      setQrCopied(true);
+      setTimeout(() => setQrCopied(false), 2400);
+    } catch {
+      setQrError('No fue posible copiar el enlace automáticamente. Selecciónalo manualmente.');
+    }
+  };
+
+  const handleDownloadQrPng = () => {
+    if (!qrDataUrl) return;
+    const safeName =
+      student.fullName
+        .replace(/[^a-zA-Z0-9áéíóúÁÉÍÓÚñÑ_-]+/g, '_')
+        .replace(/^_+|_+$/g, '')
+        .slice(0, 40) || 'Estudiante';
+    const link = document.createElement('a');
+    link.href = qrDataUrl;
+    link.download = `AULALISTA_QR_${safeName}.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const handleToggleQrAccess = async () => {
+    setQrSyncing(true);
+    setQrError(null);
+    setQrStatusMsg(null);
+    try {
+      const nextActive = !isQrActive;
+      const res = await toggleStudentReportCardAccess({
+        student,
+        course,
+        teacherName,
+        institution,
+        active: nextActive,
+      });
+      onStudentReportSynced(res.updatedStudent);
+      const dataUrl = await renderStudentQrDataUrl(res.shareToken, 360);
+      setQrDataUrl(dataUrl);
+      setQrStatusMsg(
+        nextActive
+          ? 'QR activado: el acudiente, estudiante o rectoría ya puede consultar este informe individual.'
+          : 'QR pausado temporalmente: nadie podrá ver este informe hasta que lo reactives.'
+      );
+    } catch (err) {
+      setQrError(err instanceof Error ? err.message : 'No fue posible cambiar el estado del QR.');
+    } finally {
+      setQrSyncing(false);
+    }
+  };
+
+  const handleRegenerateQr = async () => {
+    setQrSyncing(true);
+    setQrError(null);
+    setQrStatusMsg(null);
+    try {
+      const res = await regenerateStudentReportCardToken({
+        student,
+        course,
+        teacherName,
+        institution,
+      });
+      onStudentReportSynced(res.updatedStudent);
+      const dataUrl = await renderStudentQrDataUrl(res.shareToken, 360);
+      setQrDataUrl(dataUrl);
+      setConfirmRegenQr(false);
+      setQrStatusMsg(
+        'Nuevo código QR generado. El QR anterior quedó desactivado de inmediato por seguridad.'
+      );
+    } catch (err) {
+      setQrError(err instanceof Error ? err.message : 'No fue posible regenerar el código QR.');
+    } finally {
+      setQrSyncing(false);
+    }
+  };
 
   // Add grade form state
   const [gradeTitle, setGradeTitle] = useState('');
@@ -581,6 +737,11 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                 id: 'observador',
                 label: `Observador (${student.observations?.length || 0})`,
                 icon: ClipboardList,
+              },
+              {
+                id: 'qr',
+                label: 'QR Boletín Individual',
+                icon: QrCode,
               },
             ] as const
           ).map((t) => {
@@ -1088,6 +1249,281 @@ export const StudentDetailDrawer: React.FC<StudentDetailDrawerProps> = ({
                 </div>
               ))
             )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: INDIVIDUAL STUDENT QR REPORT CARD */}
+      {activeTab === 'qr' && (
+        <div className="space-y-5">
+          {qrError && (
+            <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-xs text-red-700">
+              {qrError}
+            </div>
+          )}
+          {qrStatusMsg && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs text-emerald-800 flex items-center gap-2">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{qrStatusMsg}</span>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            {/* Left: Crisp QR Card Preview */}
+            <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl overflow-hidden shadow-xs flex flex-col">
+              <div className="bg-[#0B1F3A] px-5 py-3.5 flex items-center justify-between border-b-2 border-[#C89B3C]">
+                <div>
+                  <p className="text-[10px] font-bold tracking-[0.18em] text-[#DFB75B] uppercase">
+                    AULALISTA · Boletín QR
+                  </p>
+                  <p className="text-sm font-bold text-white truncate max-w-[200px]">
+                    {student.fullName}
+                  </p>
+                </div>
+                <span
+                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold border ${
+                    isQrActive
+                      ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/30'
+                      : 'bg-amber-500/20 text-amber-200 border-amber-400/40'
+                  }`}
+                >
+                  {isQrActive ? 'Activo' : 'Pausado'}
+                </span>
+              </div>
+
+              <div className="p-6 flex-1 flex flex-col items-center justify-center text-center space-y-4">
+                {qrSyncing && !qrDataUrl ? (
+                  <div className="w-56 h-56 rounded-2xl bg-slate-50 border border-slate-200 flex flex-col items-center justify-center gap-2 text-slate-500">
+                    <Loader2 className="w-6 h-6 animate-spin text-[#1D63FF]" />
+                    <span className="text-xs">Generando QR individual...</span>
+                  </div>
+                ) : qrDataUrl ? (
+                  <div className="relative p-3 rounded-2xl bg-white border-2 border-slate-200 shadow-xs">
+                    <img
+                      src={qrDataUrl}
+                      alt={`Código QR individual de ${student.fullName}`}
+                      className={`w-52 h-52 object-contain transition ${
+                        !isQrActive ? 'opacity-35 grayscale' : ''
+                      }`}
+                    />
+                    {!isQrActive && (
+                      <div className="absolute inset-0 flex items-center justify-center">
+                        <span className="px-3 py-1.5 rounded-lg bg-[#0B1F3A] text-white text-xs font-bold shadow">
+                          Acceso pausado
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ) : null}
+
+                <div className="space-y-1">
+                  <p className="text-xs font-bold text-[#0B1F3A]">
+                    {course.name} · {course.subject}
+                  </p>
+                  <p className="text-[11px] text-slate-500 max-w-xs">
+                    Se actualiza automáticamente cada vez que registras notas, asistencia u
+                    observaciones.
+                  </p>
+                </div>
+
+                <div className="w-full flex flex-wrap gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={!qrDataUrl || qrSyncing}
+                    onClick={handleDownloadQrPng}
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#0B1F3A] text-white text-xs font-semibold hover:bg-[#132E54] disabled:opacity-50 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#DFB75B]" />
+                    <span>Descargar QR (PNG)</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={qrSyncing}
+                    onClick={() => void syncAndRenderQr()}
+                    className="inline-flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200 disabled:opacity-50 cursor-pointer"
+                    title="Sincronizar boletín ahora"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${qrSyncing ? 'animate-spin' : ''}`} />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Right: Zero-Leak Privacy Controls & Share Channels */}
+            <div className="lg:col-span-7 space-y-4">
+              {/* Zero-Leak Guarantee Card */}
+              <div className="bg-emerald-50/70 border border-emerald-200 rounded-2xl p-4 flex items-start gap-3">
+                <ShieldCheck className="w-5 h-5 text-emerald-700 shrink-0 mt-0.5" />
+                <div className="text-xs text-emerald-950 space-y-1">
+                  <p className="font-bold">Privacidad garantizada: 100% individual</p>
+                  <p className="leading-relaxed text-emerald-900">
+                    Al escanear este QR, el acudiente, el estudiante o la rectoría ven{' '}
+                    <strong>únicamente el informe académico de {student.fullName}</strong> (notas,
+                    promedios por período, asistencia y observaciones). Nunca aparece la planilla
+                    del curso, ni notas de otros estudiantes, ni teléfonos privados.
+                  </p>
+                </div>
+              </div>
+
+              {/* Direct Share Actions */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-4">
+                <h3 className="font-display text-sm font-bold text-[#0B1F3A]">
+                  Compartir informe individual de {student.fullName}
+                </h3>
+
+                {/* Link Copy Box */}
+                {studentReportUrl && (
+                  <div className="flex items-center gap-2 bg-[#F7F9FC] border border-slate-200 rounded-xl p-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={studentReportUrl}
+                      className="flex-1 bg-transparent text-[11px] font-mono text-slate-600 px-2 focus:outline-none truncate"
+                      aria-label="Enlace individual del boletín"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => void handleCopyReportLink()}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D63FF] text-white text-xs font-semibold hover:bg-[#154ED6] cursor-pointer shrink-0"
+                    >
+                      {qrCopied ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" />
+                          <span>Copiado</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copiar enlace</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                )}
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {activeShareToken && (
+                    <a
+                      href={buildWhatsAppShareUrl({
+                        studentName: student.fullName,
+                        courseName: course.name,
+                        subject: course.subject,
+                        shareToken: activeShareToken,
+                        institution,
+                        recipientPhone: student.guardianPhone,
+                      })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition"
+                    >
+                      <MessageCircle className="w-4 h-4" />
+                      <span>
+                        {student.guardianPhone
+                          ? 'Enviar al Acudiente (WhatsApp)'
+                          : 'Enviar por WhatsApp'}
+                      </span>
+                    </a>
+                  )}
+
+                  {activeShareToken && (
+                    <a
+                      href={buildWhatsAppShareUrl({
+                        studentName: student.fullName,
+                        courseName: course.name,
+                        subject: course.subject,
+                        shareToken: activeShareToken,
+                        institution,
+                      })}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-white border border-slate-300 text-[#0B1F3A] text-xs font-semibold hover:bg-slate-50 transition"
+                    >
+                      <MessageCircle className="w-4 h-4 text-emerald-600" />
+                      <span>Enviar a Rectoría / Secretaría</span>
+                    </a>
+                  )}
+
+                  {studentReportUrl && (
+                    <a
+                      href={studentReportUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="sm:col-span-2 inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-blue-50 border border-blue-200 text-[#1D63FF] text-xs font-semibold hover:bg-blue-100 transition"
+                    >
+                      <ExternalLink className="w-4 h-4" />
+                      <span>Abrir vista previa del boletín individual</span>
+                    </a>
+                  )}
+                </div>
+              </div>
+
+              {/* Teacher Access Controls (Pause / Rotate) */}
+              <div className="bg-white border border-slate-200 rounded-2xl p-5 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-[#0B1F3A]" />
+                  <h4 className="font-display text-xs font-bold uppercase tracking-wide text-[#0B1F3A]">
+                    Control de privacidad del docente
+                  </h4>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={qrSyncing}
+                    onClick={() => void handleToggleQrAccess()}
+                    className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold border cursor-pointer disabled:opacity-50 ${
+                      isQrActive
+                        ? 'bg-amber-50 border-amber-200 text-amber-900 hover:bg-amber-100'
+                        : 'bg-emerald-50 border-emerald-200 text-emerald-900 hover:bg-emerald-100'
+                    }`}
+                  >
+                    {isQrActive ? (
+                      <>
+                        <PauseCircle className="w-4 h-4" />
+                        <span>Pausar acceso QR</span>
+                      </>
+                    ) : (
+                      <>
+                        <PlayCircle className="w-4 h-4" />
+                        <span>Reactivar acceso QR</span>
+                      </>
+                    )}
+                  </button>
+
+                  {!confirmRegenQr ? (
+                    <button
+                      type="button"
+                      disabled={qrSyncing}
+                      onClick={() => setConfirmRegenQr(true)}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-slate-700 text-xs font-semibold hover:bg-slate-50 cursor-pointer disabled:opacity-50"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Regenerar código QR</span>
+                    </button>
+                  ) : (
+                    <div className="flex items-center gap-2 bg-red-50 border border-red-200 px-3 py-1.5 rounded-xl text-xs">
+                      <span className="text-red-800 font-medium">
+                        ¿Invalidar QR anterior y crear uno nuevo?
+                      </span>
+                      <button
+                        type="button"
+                        disabled={qrSyncing}
+                        onClick={() => void handleRegenerateQr()}
+                        className="px-2.5 py-1 rounded-lg bg-red-600 text-white font-bold cursor-pointer"
+                      >
+                        Sí, cambiar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRegenQr(false)}
+                        className="px-2 py-1 rounded-lg bg-white border border-slate-300 text-slate-600 cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       )}

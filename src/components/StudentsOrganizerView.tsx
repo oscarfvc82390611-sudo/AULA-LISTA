@@ -15,6 +15,7 @@ import {
   MessageCircle,
   Plus,
   Printer,
+  QrCode,
   Search,
   Trash2,
   UserPlus,
@@ -51,6 +52,10 @@ import {
   exportCourseReportToWord,
   exportStudentReportToPdf,
 } from '../services/studentReportExporter';
+import {
+  ensureAndSyncStudentReportCard,
+  exportCourseStudentQrCardsPdf,
+} from '../services/studentReportCardService';
 import type {
   AttendanceStatus,
   GradingRecord,
@@ -61,7 +66,7 @@ import type {
   StudentRecord,
   UserProfile,
 } from '../types';
-import { StudentDetailDrawer } from './StudentDetailDrawer';
+import { StudentDetailDrawer, type StudentDetailTab } from './StudentDetailDrawer';
 
 interface StudentsOrganizerViewProps {
   profile: UserProfile;
@@ -111,6 +116,8 @@ export const StudentsOrganizerView: React.FC<StudentsOrganizerViewProps> = ({ pr
 
   const [selectedCourseId, setSelectedCourseId] = useState<string>('');
   const [selectedStudentId, setSelectedStudentId] = useState<string | null>(null);
+  const [selectedStudentTab, setSelectedStudentTab] = useState<StudentDetailTab>('notas');
+  const [exportingQrPdf, setExportingQrPdf] = useState(false);
   const [activeTab, setActiveTab] = useState<OrganizerTab>('planilla');
   const [periodFilter, setPeriodFilter] = useState<PeriodFilter>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
@@ -316,8 +323,10 @@ export const StudentsOrganizerView: React.FC<StudentsOrganizerViewProps> = ({ pr
     setSaving(true);
     setError(null);
     try {
-      const ids = students.filter((s) => s.courseId === editingCourse.id).map((s) => s.id);
-      await deleteTeacherCourse(editingCourse.id, ids);
+      const courseSts = students.filter((s) => s.courseId === editingCourse.id);
+      const ids = courseSts.map((s) => s.id);
+      const tokens = courseSts.map((s) => s.reportShareToken);
+      await deleteTeacherCourse(editingCourse.id, ids, tokens);
       const remainingCourses = courses.filter((c) => c.id !== editingCourse.id);
       setCourses(remainingCourses);
       setStudents((prev) => prev.filter((s) => s.courseId !== editingCourse.id));
@@ -362,6 +371,35 @@ export const StudentsOrganizerView: React.FC<StudentsOrganizerViewProps> = ({ pr
     setShowStudentModal(true);
   };
 
+  const syncReportCardInBackground = async (
+    updatedStudent: StudentRecord,
+    courseOverride?: StudentCourse | null
+  ) => {
+    const targetCourse =
+      courseOverride ||
+      courses.find((c) => c.id === updatedStudent.courseId) ||
+      activeCourse;
+    if (!targetCourse) return;
+    try {
+      const res = await ensureAndSyncStudentReportCard({
+        student: updatedStudent,
+        course: targetCourse,
+        teacherName: profile.displayName,
+        institution: profile.institution,
+      });
+      if (
+        res.shareToken !== updatedStudent.reportShareToken ||
+        res.active !== (updatedStudent.reportShareEnabled !== false)
+      ) {
+        setStudents((prev) =>
+          prev.map((s) => (s.id === updatedStudent.id ? res.updatedStudent : s))
+        );
+      }
+    } catch {
+      // Non-blocking sync; teacher can also re-sync inside the QR tab
+    }
+  };
+
   const handleSubmitStudent = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!studentForm.fullName.trim() || !studentForm.courseId) return;
@@ -371,19 +409,25 @@ export const StudentsOrganizerView: React.FC<StudentsOrganizerViewProps> = ({ pr
     try {
       if (editingStudent) {
         await updateStudentProfile(editingStudent.id, studentForm);
+        const updatedRecord: StudentRecord = { ...editingStudent, ...studentForm };
         setStudents((prev) =>
           prev
-            .map((s) => (s.id === editingStudent.id ? { ...s, ...studentForm } : s))
+            .map((s) => (s.id === editingStudent.id ? updatedRecord : s))
             .sort((a, b) => a.fullName.localeCompare(b.fullName, 'es'))
         );
+        void syncReportCardInBackground(updatedRecord);
         setNotice(`Ficha de "${studentForm.fullName.trim()}" actualizada.`);
       } else {
         const created = await createStudentRecord(profile.uid, studentForm);
         setStudents((prev) =>
           [...prev, created].sort((a, b) => a.fullName.localeCompare(b.fullName, 'es'))
         );
+        void syncReportCardInBackground(created);
+        setSelectedStudentTab('notas');
         setSelectedStudentId(created.id);
-        setNotice(`Estudiante "${created.fullName}" registrado con su ficha completa.`);
+        setNotice(
+          `Estudiante "${created.fullName}" registrado con su código QR de boletín individual listo.`
+        );
       }
       setShowStudentModal(false);
     } catch (err) {
@@ -397,7 +441,7 @@ export const StudentsOrganizerView: React.FC<StudentsOrganizerViewProps> = ({ pr
     setSaving(true);
     setError(null);
     try {
-      await deleteStudentRecord(s.id);
+      await deleteStudentRecord(s.id, s.reportShareToken);
       setStudents((prev) => prev.filter((item) => item.id !== s.id));
       setSelectedStudentId(null);
       setNotice(`Registro de "${s.fullName}" eliminado.`);
@@ -413,8 +457,12 @@ export const StudentsOrganizerView: React.FC<StudentsOrganizerViewProps> = ({ pr
     setError(null);
     try {
       const saved = await updateStudentGrades(studentId, nextGrades);
+      const target = students.find((s) => s.id === studentId);
       setStudents((prev) => prev.map((s) => (s.id === studentId ? { ...s, grades: saved } : s)));
-      setNotice('Calificaciones actualizadas.');
+      if (target) {
+        void syncReportCardInBackground({ ...target, grades: saved });
+      }
+      setNotice('Calificaciones actualizadas y sincronizadas con el QR individual.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudieron guardar las notas.');
     } finally {
@@ -430,10 +478,14 @@ export const StudentsOrganizerView: React.FC<StudentsOrganizerViewProps> = ({ pr
     setError(null);
     try {
       const saved = await updateStudentAttendance(studentId, nextAtt);
+      const target = students.find((s) => s.id === studentId);
       setStudents((prev) =>
         prev.map((s) => (s.id === studentId ? { ...s, attendance: saved } : s))
       );
-      setNotice('Asistencia actualizada.');
+      if (target) {
+        void syncReportCardInBackground({ ...target, attendance: saved });
+      }
+      setNotice('Asistencia actualizada y sincronizada con el QR individual.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo guardar la asistencia.');
     } finally {
@@ -449,10 +501,14 @@ export const StudentsOrganizerView: React.FC<StudentsOrganizerViewProps> = ({ pr
     setError(null);
     try {
       const saved = await updateStudentObservations(studentId, nextObs);
+      const target = students.find((s) => s.id === studentId);
       setStudents((prev) =>
         prev.map((s) => (s.id === studentId ? { ...s, observations: saved } : s))
       );
-      setNotice('Observador actualizado.');
+      if (target) {
+        void syncReportCardInBackground({ ...target, observations: saved });
+      }
+      setNotice('Observador actualizado y sincronizado con el QR individual.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No se pudo guardar la observación.');
     } finally {
@@ -470,11 +526,47 @@ export const StudentsOrganizerView: React.FC<StudentsOrganizerViewProps> = ({ pr
       await saveBatchCourseAttendance(activeList, batchDate, batchStatuses);
       const refreshed = await listTeacherStudents(profile.uid);
       setStudents(refreshed);
-      setNotice(`Asistencia del grupo guardada para el ${batchDate}.`);
+      if (activeCourse) {
+        const updatedCourseStudents = refreshed.filter((s) => s.courseId === activeCourse.id);
+        void Promise.all(
+          updatedCourseStudents.map((st) => syncReportCardInBackground(st, activeCourse))
+        );
+      }
+      setNotice(`Asistencia del grupo guardada y sincronizada para el ${batchDate}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'No fue posible guardar la asistencia grupal.');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const handleExportCourseQrCards = async () => {
+    if (!activeCourse || courseStudents.length === 0) return;
+    setExportingQrPdf(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await exportCourseStudentQrCardsPdf({
+        course: activeCourse,
+        students: courseStudents,
+        teacherName: profile.displayName,
+        institution: profile.institution,
+      });
+      const syncedMap = new Map(res.syncedStudents.map((s) => [s.id, s]));
+      setStudents((prev) => prev.map((s) => syncedMap.get(s.id) || s));
+      setNotice(
+        `Carnets QR individuales generados en PDF (${res.count} estudiante${
+          res.count === 1 ? '' : 's'
+        }). Cada QR muestra únicamente el boletín de ese estudiante.`
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'No fue posible generar los carnets QR en PDF.'
+      );
+    } finally {
+      setExportingQrPdf(false);
     }
   };
 
@@ -531,12 +623,21 @@ export const StudentsOrganizerView: React.FC<StudentsOrganizerViewProps> = ({ pr
           periodFilter={periodFilter}
           qrGradingRecords={qrGradingRecords}
           saving={saving}
-          onBack={() => setSelectedStudentId(null)}
+          initialTab={selectedStudentTab}
+          onBack={() => {
+            setSelectedStudentId(null);
+            setSelectedStudentTab('notas');
+          }}
           onEditStudent={openEditStudent}
           onDeleteStudent={handleDeleteStudent}
           onSaveGrades={handleSaveStudentGrades}
           onSaveAttendance={handleSaveStudentAttendance}
           onSaveObservations={handleSaveStudentObservations}
+          onStudentReportSynced={(updatedStudent) => {
+            setStudents((prev) =>
+              prev.map((s) => (s.id === updatedStudent.id ? updatedStudent : s))
+            );
+          }}
         />
       ) : (
         <>
@@ -702,6 +803,20 @@ export const StudentsOrganizerView: React.FC<StudentsOrganizerViewProps> = ({ pr
                       >
                         <FileSpreadsheet className="w-3.5 h-3.5" />
                         <span>Excel</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={exportingQrPdf || courseStudents.length === 0}
+                        onClick={() => void handleExportCourseQrCards()}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs font-semibold hover:bg-amber-100 disabled:opacity-50 cursor-pointer"
+                        title="Descargar hoja PDF con 1 carnet QR individual por estudiante"
+                      >
+                        {exportingQrPdf ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <QrCode className="w-3.5 h-3.5 text-amber-700" />
+                        )}
+                        <span>Carnets QR (PDF)</span>
                       </button>
                     </>
                   )}
@@ -1007,10 +1122,24 @@ export const StudentsOrganizerView: React.FC<StudentsOrganizerViewProps> = ({ pr
                                     <div className="inline-flex items-center gap-1">
                                       <button
                                         type="button"
-                                        onClick={() => setSelectedStudentId(item.student.id)}
+                                        onClick={() => {
+                                          setSelectedStudentTab('notas');
+                                          setSelectedStudentId(item.student.id);
+                                        }}
                                         className="px-2.5 py-1.5 rounded-lg bg-[#0B1F3A] text-white text-[11px] font-semibold hover:bg-[#1D63FF] cursor-pointer"
                                       >
                                         Abrir ficha
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedStudentTab('qr');
+                                          setSelectedStudentId(item.student.id);
+                                        }}
+                                        className="p-1.5 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 cursor-pointer"
+                                        title="Ver y compartir QR del boletín individual"
+                                      >
+                                        <QrCode className="w-3.5 h-3.5" />
                                       </button>
                                       {activeCourse && (
                                         <button

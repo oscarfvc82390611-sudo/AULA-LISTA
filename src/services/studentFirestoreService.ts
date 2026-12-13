@@ -22,6 +22,10 @@ import type {
   StudentRecord,
 } from '../types';
 import { generateLocalEntryId } from './studentAnalytics';
+import {
+  deleteStudentReportCardSafe,
+  generateStudentReportToken,
+} from './studentReportCardService';
 
 function clampString(val: string | undefined | null, maxLen: number): string {
   return String(val ?? '').trim().slice(0, maxLen);
@@ -119,9 +123,17 @@ export async function updateTeacherCourse(
   }
 }
 
-export async function deleteTeacherCourse(courseId: string, courseStudentIds: string[]): Promise<void> {
+export async function deleteTeacherCourse(
+  courseId: string,
+  courseStudentIds: string[],
+  reportShareTokens: (string | undefined)[] = []
+): Promise<void> {
   try {
-    // Delete students belonging to this course first in batches, then the course itself
+    // Clean up associated individual report card snapshots first (best-effort)
+    await Promise.all(
+      reportShareTokens.filter(Boolean).map((tok) => deleteStudentReportCardSafe(tok))
+    );
+    // Delete students belonging to this course in batches, then the course itself
     const chunkSize = 400;
     for (let i = 0; i < courseStudentIds.length; i += chunkSize) {
       const batch = writeBatch(db);
@@ -195,6 +207,8 @@ export async function createStudentRecord(
     attendance: [] as StudentAttendanceEntry[],
     observations: [] as StudentObservationEntry[],
     status: (input.status === 'retirado' ? 'retirado' : 'activo') as 'activo' | 'retirado',
+    reportShareToken: generateStudentReportToken(),
+    reportShareEnabled: true,
     createdAt: serverTimestamp(),
     updatedAt: serverTimestamp(),
   };
@@ -346,8 +360,12 @@ export async function updateStudentObservations(
   }
 }
 
-export async function deleteStudentRecord(studentId: string): Promise<void> {
+export async function deleteStudentRecord(
+  studentId: string,
+  reportShareToken?: string
+): Promise<void> {
   try {
+    await deleteStudentReportCardSafe(reportShareToken);
     await deleteDoc(doc(db, 'students', studentId));
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `students/${studentId}`);

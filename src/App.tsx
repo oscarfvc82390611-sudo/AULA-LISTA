@@ -59,9 +59,11 @@ import { LicenseRequiredGate } from './components/LicenseRequiredGate';
 import { ModuleGenerator } from './components/ModuleGenerator';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ProfileView } from './components/ProfileView';
+import { PublicStudentReportView } from './components/PublicStudentReportView';
 import { StudentQrNoticeView } from './components/StudentQrNoticeView';
 import { StudentsOrganizerView } from './components/StudentsOrganizerView';
 import { SupportView } from './components/SupportView';
+import { isValidReportShareToken } from './services/studentReportCardService';
 
 const SECTION_LABELS: Record<AppSection, string> = {
   inicio: 'Panel Principal',
@@ -110,6 +112,13 @@ function AulaListaWorkspace() {
     if (typeof window === 'undefined') return null;
     const param = new URLSearchParams(window.location.search).get('qr');
     return param ? extractQrTokenFromText(param) : null;
+  });
+
+  // Zero-Leak Individual Student QR Report (?boletin=REP-...)
+  const [pendingBoletinToken, setPendingBoletinToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const param = new URLSearchParams(window.location.search).get('boletin')?.trim();
+    return param && isValidReportShareToken(param) ? param : param ? param.slice(0, 60) : null;
   });
 
   // Official Trial Link (?plan=prueba&t=...) & Official Sales Link (?plan=licencia&codigo=...)
@@ -383,6 +392,26 @@ function AulaListaWorkspace() {
       return [saved, ...prev];
     });
   };
+
+  // Public Zero-Leak Individual Student Report Card (/?boletin=REP-...)
+  // Accessible directly by parents, students, or principals without requiring Google login
+  if (pendingBoletinToken) {
+    return (
+      <>
+        <PublicStudentReportView
+          shareToken={pendingBoletinToken}
+          isSignedInTeacher={Boolean(user && profile)}
+          onGoHome={() => {
+            setPendingBoletinToken(null);
+            if (typeof window !== 'undefined') {
+              window.history.replaceState({}, '', window.location.pathname);
+            }
+          }}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
 
   // Loading gate
   if (!authReady) {

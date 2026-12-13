@@ -468,8 +468,67 @@ export interface StudentRecord {
   attendance: StudentAttendanceEntry[];
   observations: StudentObservationEntry[];
   status: 'activo' | 'retirado';
+  reportShareToken?: string;
+  reportShareEnabled?: boolean;
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
 
+export interface StudentReportCardGrade {
+  title: string;
+  category: GradeCategory;
+  period: AcademicPeriod;
+  score: number;
+  weight: number;
+  date: string;
+  comment: string;
+}
 
+export interface StudentReportCardAttendance {
+  date: string;
+  status: AttendanceStatus;
+}
+
+export interface StudentReportCardObservation {
+  date: string;
+  type: ObservationType;
+  text: string;
+}
+
+export interface StudentReportCard {
+  shareToken: string;
+  studentId: string;
+  ownerId: string;
+  active: boolean;
+  studentName: string;
+  courseName: string;
+  subject: string;
+  level: string;
+  academicYear: string;
+  institution: string;
+  teacherName: string;
+  passingGrade: number;
+  hasAverage: boolean;
+  average: number;
+  standing: AcademicStanding;
+  evaluatedWeight: number;
+  periodAverages: {
+    P1: number;
+    P2: number;
+    P3: number;
+    P4: number;
+  };
+  grades: StudentReportCardGrade[];
+  attendanceSummary: {
+    total: number;
+    present: number;
+    absent: number;
+    late: number;
+    excused: number;
+    attendancePct: number;
+  };
+  recentAttendance: StudentReportCardAttendance[];
+  observations: StudentReportCardObservation[];
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}

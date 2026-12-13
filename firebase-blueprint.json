@@ -383,6 +383,8 @@
         "attendance": { "type": "array", "description": "Up to 250 daily attendance entries." },
         "observations": { "type": "array", "description": "Up to 100 pedagogical and guardian communication observations." },
         "status": { "type": "string", "enum": ["activo", "retirado"] },
+        "reportShareToken": { "type": "string", "maxLength": 40, "pattern": "^(|REP-[A-Z0-9]{24,36})$" },
+        "reportShareEnabled": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -403,6 +405,61 @@
         "attendance",
         "observations",
         "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StudentReportCard": {
+      "title": "StudentReportCard",
+      "description": "PII-free individual academic report card snapshot accessed exclusively via a student's unique cryptographically random QR token. Strictly excludes contact PII and other students' records.",
+      "type": "object",
+      "properties": {
+        "shareToken": { "type": "string", "minLength": 28, "maxLength": 40, "pattern": "^REP-[A-Z0-9]{24,36}$" },
+        "studentId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "studentName": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "courseName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "level": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "academicYear": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "institution": { "type": "string", "maxLength": 160 },
+        "teacherName": { "type": "string", "maxLength": 120 },
+        "passingGrade": { "type": "number" },
+        "hasAverage": { "type": "boolean" },
+        "average": { "type": "number" },
+        "standing": { "type": "string", "enum": ["superior", "aprobado", "riesgo", "perdiendo", "sin_notas"] },
+        "evaluatedWeight": { "type": "number" },
+        "periodAverages": { "type": "object", "description": "Map of P1..P4 averages (-1 indicates no grades yet)." },
+        "grades": { "type": "array", "description": "Up to 120 individual student grades." },
+        "attendanceSummary": { "type": "object", "description": "Attendance totals and percentage (-1 if no records)." },
+        "recentAttendance": { "type": "array", "description": "Up to 60 date/status attendance entries without private notes." },
+        "observations": { "type": "array", "description": "Up to 60 pedagogical observations." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "shareToken",
+        "studentId",
+        "ownerId",
+        "active",
+        "studentName",
+        "courseName",
+        "subject",
+        "level",
+        "academicYear",
+        "institution",
+        "teacherName",
+        "passingGrade",
+        "hasAverage",
+        "average",
+        "standing",
+        "evaluatedWeight",
+        "periodAverages",
+        "grades",
+        "attendanceSummary",
+        "recentAttendance",
+        "observations",
         "createdAt",
         "updatedAt"
       ]
@@ -464,6 +521,10 @@
     "/students/{studentId}": {
       "schema": { "$ref": "#/entities/StudentRecord" },
       "description": "Strictly private student profiles, guardian contacts, birthdays, grades, attendance, and observations."
+    },
+    "/studentReportCards/{shareToken}": {
+      "schema": { "$ref": "#/entities/StudentReportCard" },
+      "description": "Isolated PII-free individual student report card snapshots accessible strictly via unguessable QR share token."
     }
   }
 }
