@@ -21,23 +21,55 @@ export async function checkApiHealth(): Promise<{ status: string; geminiConfigur
   return res.json();
 }
 
+async function parseApiJsonResponse<T extends { error?: string }>(
+  res: Response,
+  fallbackMessage: string
+): Promise<T> {
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    if (res.status === 504) {
+      throw new Error(
+        'La generación tardó más de lo esperado en el servidor. Intenta nuevamente en unos segundos o usa Plantilla Inteligente (0 créditos).'
+      );
+    }
+    if (res.status === 404 || res.status === 405) {
+      throw new Error(
+        'El servicio de IA (/api/ai) no está activo en este dominio. Verifica el despliegue completo en Vercel y la variable GEMINI_API_KEY.'
+      );
+    }
+    throw new Error(fallbackMessage);
+  }
+  const payload = (await res.json().catch(() => ({}))) as T;
+  if (!res.ok) {
+    throw new Error(payload.error || fallbackMessage);
+  }
+  return payload;
+}
+
 export async function generateEducationalMaterial(
   moduleType: ModuleType,
   config: ActivityConfig
 ): Promise<MaterialContent> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/ai/generate', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ moduleType, config }),
-  });
+  let res: Response;
+  try {
+    res = await fetch('/api/ai/generate', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ moduleType, config }),
+    });
+  } catch {
+    throw new Error(
+      'No se pudo conectar con el servidor de IA. Revisa tu conexión a internet e intenta nuevamente.'
+    );
+  }
 
-  const payload = (await res.json().catch(() => ({}))) as {
-    content?: MaterialContent;
-    error?: string;
-  };
+  const payload = await parseApiJsonResponse<{ content?: MaterialContent; error?: string }>(
+    res,
+    'No fue posible generar el material educativo. Intenta nuevamente.'
+  );
 
-  if (!res.ok || !payload.content) {
+  if (!payload.content) {
     throw new Error(payload.error || 'No fue posible generar el material educativo. Intenta nuevamente.');
   }
 
@@ -51,18 +83,25 @@ export async function askEducationalAssistant(params: {
   history: Array<{ role: 'user' | 'assistant'; text: string }>;
 }): Promise<string> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/ai/assistant', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(params),
-  });
+  let res: Response;
+  try {
+    res = await fetch('/api/ai/assistant', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    });
+  } catch {
+    throw new Error(
+      'No se pudo conectar con el Asistente Educativo IA. Revisa tu conexión e intenta nuevamente.'
+    );
+  }
 
-  const payload = (await res.json().catch(() => ({}))) as {
-    reply?: string;
-    error?: string;
-  };
+  const payload = await parseApiJsonResponse<{ reply?: string; error?: string }>(
+    res,
+    'No se pudo obtener respuesta del Asistente Educativo IA.'
+  );
 
-  if (!res.ok || !payload.reply) {
+  if (!payload.reply) {
     throw new Error(payload.error || 'No se pudo obtener respuesta del Asistente Educativo IA.');
   }
 

@@ -643,11 +643,26 @@ export async function apiGradeWithAi(
     'X-Grading-Session': gradingSessionToken,
   });
 
-  const res = await fetch('/api/ai/grade', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
+  let res: Response;
+  try {
+    res = await fetch('/api/ai/grade', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    });
+  } catch {
+    throw new Error('No se pudo conectar con el servidor de calificación IA. Revisa tu conexión e intenta nuevamente.');
+  }
+
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    if (res.status === 504) {
+      throw new Error('La calificación IA tardó más de lo esperado. Intenta nuevamente en unos segundos.');
+    }
+    throw new Error(
+      'El servicio de Calificador IA (/api/ai/grade) no respondió correctamente en este dominio. Verifica el despliegue y GEMINI_API_KEY.'
+    );
+  }
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
