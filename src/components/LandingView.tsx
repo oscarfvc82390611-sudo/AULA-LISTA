@@ -8,7 +8,6 @@ import {
   GraduationCap,
   KeyRound,
   MessageSquare,
-  Palette,
   Phone,
   Presentation,
   ShieldCheck,
@@ -29,7 +28,6 @@ import {
 import { getThemeById, type AppThemeId } from '../constants/themes';
 import { AulaListaLogo } from './AulaListaLogo';
 import { PWAInstallButton } from './PWAInstallButton';
-import { ThemeGalleryGrid } from './ThemeBackdropPicker';
 
 interface LandingViewProps {
   onSignIn: () => Promise<void>;
@@ -37,7 +35,6 @@ interface LandingViewProps {
   entryPlan?: 'prueba' | 'licencia' | null;
   prefilledLicenseCode?: string | null;
   selectedThemeId: AppThemeId;
-  onSelectTheme: (id: AppThemeId) => void;
 }
 
 export const LandingView: React.FC<LandingViewProps> = ({
@@ -46,7 +43,6 @@ export const LandingView: React.FC<LandingViewProps> = ({
   entryPlan,
   prefilledLicenseCode,
   selectedThemeId,
-  onSelectTheme,
 }) => {
   const [signingIn, setSigningIn] = useState(false);
   const activeTheme = getThemeById(selectedThemeId);
@@ -238,36 +234,11 @@ export const LandingView: React.FC<LandingViewProps> = ({
                     </li>
                   </ul>
                   <div className="pt-3 border-t border-white/15 text-xs text-slate-200">
-                    Estilo activo: <strong className="text-white">{activeTheme.name}</strong>
+                    Incluye <strong className="text-white">Paleta de colores</strong> interna con 8 estilos ejecutivos
                   </div>
                 </div>
               </div>
             </div>
-          </div>
-        </section>
-
-        {/* Live Photo-Background & Color Style Preview Bar */}
-        <section id="estilos" className="bg-white border-b border-slate-200">
-          <div className="max-w-7xl mx-auto px-5 sm:px-8 py-10">
-            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 mb-5">
-              <div>
-                <div className="flex items-center gap-2 text-xs font-semibold text-[#1D63FF] mb-1">
-                  <Palette className="w-4 h-4" />
-                  <span>Personalización visual en vivo</span>
-                </div>
-                <h2 className="font-display text-xl sm:text-2xl font-bold text-[#0B1F3A]">
-                  Elige el fondo y color que más te guste para AULALISTA
-                </h2>
-                <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-                  Toca cualquier fotografía para ver al instante cómo cambia el fondo, la barra y los colores de toda la plataforma.
-                </p>
-              </div>
-            </div>
-            <ThemeGalleryGrid
-              selectedThemeId={selectedThemeId}
-              onSelectTheme={onSelectTheme}
-              compact
-            />
           </div>
         </section>
 

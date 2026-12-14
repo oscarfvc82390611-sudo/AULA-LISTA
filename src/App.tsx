@@ -26,6 +26,7 @@ import {
 import { DEFAULT_SYSTEM_CONFIG } from './constants/education';
 import {
   getThemeById,
+  isValidThemeId,
   loadSavedThemeId,
   saveThemeId,
   type AppThemeId,
@@ -42,6 +43,7 @@ import {
   getSystemConfig,
   listUserMaterials,
   registerActiveDevice,
+  saveUserPreferredTheme,
 } from './services/firestoreService';
 import {
   apiRevokeGradingSession,
@@ -71,7 +73,7 @@ import { PublicStudentReportView } from './components/PublicStudentReportView';
 import { StudentQrNoticeView } from './components/StudentQrNoticeView';
 import { StudentsOrganizerView } from './components/StudentsOrganizerView';
 import { SupportView } from './components/SupportView';
-import { ThemePickerModal } from './components/ThemeBackdropPicker';
+import { ThemePickerModal, ThemeShowcasePage } from './components/ThemeBackdropPicker';
 import { isValidReportShareToken } from './services/studentReportCardService';
 
 const SECTION_LABELS: Record<AppSection, string> = {
@@ -108,14 +110,100 @@ function AulaListaWorkspace() {
   );
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  // Visual Background & Harmonious Color Theme (persisted per device)
+  // Windows-Style 8-Palette Visual Theme (live preview + explicit Guardar + cloud sync)
   const [themeId, setThemeId] = useState<AppThemeId>(() => loadSavedThemeId());
+  const [draftThemeId, setDraftThemeId] = useState<AppThemeId | null>(null);
   const [themePickerOpen, setThemePickerOpen] = useState(false);
-  const activeTheme = useMemo(() => getThemeById(themeId), [themeId]);
-  const handleSelectTheme = useCallback((nextId: AppThemeId) => {
-    setThemeId(nextId);
-    saveThemeId(nextId);
+  const [savingTheme, setSavingTheme] = useState(false);
+  const [themeToast, setThemeToast] = useState<string | null>(null);
+
+  const effectiveThemeId = draftThemeId ?? themeId;
+  const activeTheme = useMemo(() => getThemeById(effectiveThemeId), [effectiveThemeId]);
+
+  const handleOpenThemePicker = useCallback(() => {
+    setDraftThemeId(themeId);
+    setThemePickerOpen(true);
+    setMobileMenuOpen(false);
+  }, [themeId]);
+
+  const handleCancelThemePicker = useCallback(() => {
+    setDraftThemeId(null);
+    setThemePickerOpen(false);
   }, []);
+
+  const handleSaveTheme = useCallback(
+    async (nextId: AppThemeId) => {
+      setSavingTheme(true);
+      try {
+        setThemeId(nextId);
+        saveThemeId(nextId);
+        if (user) {
+          await saveUserPreferredTheme(user.uid, nextId);
+        }
+        const chosen = getThemeById(nextId);
+        setDraftThemeId(null);
+        setThemePickerOpen(false);
+        setThemeToast(
+          `Estilo guardado: ${chosen.optionNumber ? `Opción ${chosen.optionNumber} · ` : ''}${chosen.name}`
+        );
+      } catch {
+        const chosen = getThemeById(nextId);
+        setDraftThemeId(null);
+        setThemePickerOpen(false);
+        setThemeToast(
+          `Estilo aplicado en este dispositivo: ${chosen.name}`
+        );
+      } finally {
+        setSavingTheme(false);
+      }
+    },
+    [user]
+  );
+
+  // Sync saved cloud theme automatically when the teacher's profile loads across devices
+  useEffect(() => {
+    if (profile?.preferredTheme && isValidThemeId(profile.preferredTheme)) {
+      setThemeId(profile.preferredTheme);
+      saveThemeId(profile.preferredTheme);
+    }
+  }, [profile?.preferredTheme]);
+
+  // Auto-dismiss theme confirmation toast
+  useEffect(() => {
+    if (!themeToast) return;
+    const timer = window.setTimeout(() => setThemeToast(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [themeToast]);
+
+  // Apply root .dark class only inside authenticated workspace when Option 6 (Negro Ónix y Oro) is active
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const shouldBeDark = Boolean(user && profile && activeTheme.isDark);
+    document.documentElement.classList.toggle('dark', shouldBeDark);
+    return () => {
+      document.documentElement.classList.remove('dark');
+    };
+  }, [user, profile, activeTheme.isDark]);
+
+  const workspaceCssVars = useMemo(
+    () =>
+      ({
+        '--al-canvas': activeTheme.canvasBg,
+        '--al-surface': activeTheme.surfaceBg,
+        '--al-surface-alt': activeTheme.surfaceAltBg,
+        '--al-border': activeTheme.headerBorder,
+        '--al-heading': activeTheme.headingColor,
+        '--al-sidebar': activeTheme.sidebarBg,
+        '--al-accent': activeTheme.accentBg,
+        '--al-accent-hover': activeTheme.accentHoverBg,
+        '--al-accent-text': activeTheme.accentText,
+        '--al-gold': activeTheme.goldText,
+        '--al-header-bg': activeTheme.headerBg,
+        '--al-header-border': activeTheme.headerBorder,
+        '--al-soft-tint': activeTheme.softTintBg,
+      }) as React.CSSProperties,
+    [activeTheme]
+  );
 
   // Security: Grading PIN & Admin Passkey session tokens are held STRICTLY in React memory
   const [gradingSession, setGradingSession] = useState<GradingSessionState | null>(null);
@@ -137,6 +225,12 @@ function AulaListaWorkspace() {
     if (typeof window === 'undefined') return null;
     const param = new URLSearchParams(window.location.search).get('boletin')?.trim();
     return param && isValidReportShareToken(param) ? param : param ? param.slice(0, 60) : null;
+  });
+
+  // Visual 8-Style Photo Showcase (?fondos=1)
+  const [showThemeGalleryPage, setShowThemeGalleryPage] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return new URLSearchParams(window.location.search).get('fondos') === '1';
   });
 
   // Official Trial Link (?plan=prueba&t=...) & Official Sales Link (?plan=licencia&codigo=...)
@@ -431,6 +525,22 @@ function AulaListaWorkspace() {
     );
   }
 
+  // Dedicated 8-Photo Color & Background Showcase (?fondos=1)
+  if (showThemeGalleryPage) {
+    return (
+      <ThemeShowcasePage
+        selectedThemeId={themeId}
+        onSelectTheme={handleSaveTheme}
+        onBackToApp={() => {
+          setShowThemeGalleryPage(false);
+          if (typeof window !== 'undefined') {
+            window.history.replaceState({}, '', window.location.pathname);
+          }
+        }}
+      />
+    );
+  }
+
   // Loading gate
   if (!authReady) {
     return (
@@ -472,7 +582,6 @@ function AulaListaWorkspace() {
           entryPlan={entryPlan}
           prefilledLicenseCode={pendingLicenseCode}
           selectedThemeId={themeId}
-          onSelectTheme={handleSelectTheme}
         />
         <OfflineIndicator />
       </>
@@ -572,10 +681,17 @@ function AulaListaWorkspace() {
                     key={item.id}
                     type="button"
                     onClick={() => navigateTo(item.id)}
-                    style={active ? { backgroundColor: activeTheme.accentBg } : undefined}
+                    style={
+                      active
+                        ? {
+                            backgroundColor: activeTheme.accentBg,
+                            color: activeTheme.accentText,
+                          }
+                        : undefined
+                    }
                     className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors whitespace-nowrap cursor-pointer ${
                       active
-                        ? 'text-white shadow-xs'
+                        ? 'shadow-xs font-semibold'
                         : 'text-blue-100/85 hover:bg-white/10 hover:text-white'
                     }`}
                   >
@@ -592,12 +708,35 @@ function AulaListaWorkspace() {
         ))}
       </nav>
 
-      {/* Sidebar Footer: Quota + PWA Install */}
-      <div className="p-4 border-t border-white/10 space-y-3 shrink-0">
+      {/* Sidebar Footer: Paleta de colores + Quota + PWA Install */}
+      <div className="p-4 border-t border-white/10 space-y-2.5 shrink-0">
+        <button
+          type="button"
+          onClick={handleOpenThemePicker}
+          className="al-palette-btn w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer"
+        >
+          <span className="flex items-center gap-2 min-w-0">
+            <Palette className="w-4 h-4 text-[#F0CE7B] shrink-0" />
+            <span className="truncate">Paleta de colores</span>
+          </span>
+          <span className="flex items-center -space-x-1 shrink-0">
+            {activeTheme.swatches.map((hex, i) => (
+              <span
+                key={i}
+                className="w-3.5 h-3.5 rounded-full border border-white/80"
+                style={{ backgroundColor: hex }}
+              />
+            ))}
+          </span>
+        </button>
+
         <div className="px-3 py-2.5 rounded-xl bg-white/5 border border-white/10">
           <div className="flex items-center justify-between text-xs">
             <span className="text-blue-200">Generaciones IA</span>
-            <span className="font-mono tabular-nums font-semibold text-[#06B6D4]">
+            <span
+              style={{ color: activeTheme.goldText }}
+              className="font-mono tabular-nums font-semibold"
+            >
               {remainingQuota} / {totalQuota}
             </span>
           </div>
@@ -622,9 +761,14 @@ function AulaListaWorkspace() {
   );
 
   return (
-    <div className="min-h-screen bg-[#F7F9FC] text-[#0F172A] flex relative">
-      {/* Subtle Full-Bleed Academic Photographic Backdrop behind Workspace */}
-      {activeTheme.imageUrl && (
+    <div
+      data-theme={activeTheme.id}
+      data-dark={activeTheme.isDark ? 'true' : 'false'}
+      style={workspaceCssVars}
+      className="aulalista-workspace min-h-screen flex relative"
+    >
+      {/* Subtle Full-Bleed Academic Photographic or Gradient Backdrop behind Workspace */}
+      {activeTheme.imageUrl ? (
         <div
           className="fixed inset-0 lg:left-64 pointer-events-none z-0 overflow-hidden print:hidden"
           aria-hidden="true"
@@ -637,6 +781,11 @@ function AulaListaWorkspace() {
           />
           <div className={`absolute inset-0 ${activeTheme.workspaceVeilClass}`} />
         </div>
+      ) : (
+        <div
+          className={`fixed inset-0 lg:left-64 pointer-events-none z-0 print:hidden ${activeTheme.workspaceVeilClass}`}
+          aria-hidden="true"
+        />
       )}
 
       {/* Desktop Fixed Sidebar */}
@@ -666,23 +815,32 @@ function AulaListaWorkspace() {
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col lg:pl-64 min-w-0 relative z-10">
         {/* Top Workspace Header */}
-        <header className="sticky top-0 z-20 h-14 lg:h-16 bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 print:hidden">
+        <header className="al-workspace-header sticky top-0 z-20 h-14 lg:h-16 backdrop-blur-md border-b px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 print:hidden transition-colors duration-300">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className="lg:hidden p-2 -ml-1 rounded-xl text-[#0B1F3A] hover:bg-slate-100 cursor-pointer"
+              className={`lg:hidden p-2 -ml-1 rounded-xl cursor-pointer transition-colors ${
+                activeTheme.isDark
+                  ? 'text-white hover:bg-white/10'
+                  : 'text-[#0B1F3A] hover:bg-slate-100'
+              }`}
               aria-label="Abrir menú de navegación"
             >
               <Menu className="w-5 h-5" />
             </button>
             <div className="lg:hidden">
-              <AulaListaLogo variant="dark" size="sm" />
+              <AulaListaLogo variant={activeTheme.isDark ? 'light' : 'dark'} size="sm" />
             </div>
             <div className="hidden lg:flex items-center gap-2 text-sm min-w-0">
-              <span className="text-slate-400">AULALISTA</span>
-              <span className="text-slate-300">/</span>
-              <span className="font-semibold text-[#0B1F3A] truncate">
+              <span className={activeTheme.isDark ? 'text-slate-400' : 'text-slate-400'}>
+                AULALISTA
+              </span>
+              <span className={activeTheme.isDark ? 'text-slate-600' : 'text-slate-300'}>/</span>
+              <span
+                style={{ color: activeTheme.headingColor }}
+                className="font-semibold truncate"
+              >
                 {SECTION_LABELS[section]}
               </span>
             </div>
@@ -691,12 +849,22 @@ function AulaListaWorkspace() {
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <button
               type="button"
-              onClick={() => setThemePickerOpen(true)}
-              className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-[#0B1F3A] hover:bg-slate-50 transition-colors whitespace-nowrap cursor-pointer"
-              title="Cambiar fondo y paleta de colores"
+              onClick={handleOpenThemePicker}
+              className="al-palette-btn inline-flex items-center gap-2 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer"
+              title="Abrir Paleta de colores (8 estilos ejecutivos)"
             >
-              <Palette className="w-3.5 h-3.5 text-[#1D63FF]" />
-              <span className="hidden sm:inline">Fondos</span>
+              <Palette className="w-3.5 h-3.5 text-[#F0CE7B] shrink-0" />
+              <span className="hidden sm:inline">Paleta de colores</span>
+              <span className="sm:hidden">Colores</span>
+              <span className="hidden md:flex items-center -space-x-1 ml-0.5">
+                {activeTheme.swatches.map((hex, i) => (
+                  <span
+                    key={i}
+                    className="w-3 h-3 rounded-full border border-white/80"
+                    style={{ backgroundColor: hex }}
+                  />
+                ))}
+              </span>
             </button>
             {isAdmin && (
               <button
@@ -704,26 +872,36 @@ function AulaListaWorkspace() {
                 onClick={() => navigateTo('admin')}
                 className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   section === 'admin'
-                    ? 'bg-[#0B1F3A] text-[#F2D27A]'
+                    ? 'bg-[#0B1F3A] text-[#F2D27A] border border-[#C89B3C]/50'
+                    : activeTheme.isDark
+                    ? 'bg-white/10 text-white hover:bg-white/20'
                     : 'bg-[#0B1F3A]/10 text-[#0B1F3A] hover:bg-[#0B1F3A] hover:text-white'
                 }`}
               >
                 <Shield className="w-3.5 h-3.5 text-[#C89B3C]" />
-                <span>Admin</span>
+                <span className="hidden sm:inline">Admin</span>
               </button>
             )}
             <button
               type="button"
               onClick={() => navigateTo('perfil')}
-              className="inline-flex items-center gap-2.5 px-2.5 sm:px-3 py-1.5 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer"
+              className={`inline-flex items-center gap-2.5 px-2 sm:px-3 py-1.5 rounded-xl transition-colors cursor-pointer ${
+                activeTheme.isDark ? 'hover:bg-white/10' : 'hover:bg-slate-100'
+              }`}
             >
               <span
-                style={{ backgroundColor: activeTheme.sidebarBg }}
-                className="w-7 h-7 rounded-lg text-white text-xs font-bold flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: activeTheme.isDark ? activeTheme.accentBg : activeTheme.sidebarBg,
+                  color: activeTheme.isDark ? activeTheme.accentText : '#FFFFFF',
+                }}
+                className="w-7 h-7 rounded-lg text-xs font-bold flex items-center justify-center shrink-0"
               >
                 {(profile.displayName || 'D').charAt(0).toUpperCase()}
               </span>
-              <span className="hidden sm:inline text-xs font-semibold text-[#0B1F3A] max-w-[140px] truncate">
+              <span
+                style={{ color: activeTheme.headingColor }}
+                className="hidden sm:inline text-xs font-semibold max-w-[140px] truncate"
+              >
                 {profile.displayName}
               </span>
             </button>
@@ -732,6 +910,22 @@ function AulaListaWorkspace() {
 
         {/* Active Section Viewport */}
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8 pb-24 lg:pb-12">
+          {themeToast && (
+            <div className="mb-5 px-4 py-3 rounded-2xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm font-medium text-emerald-900 flex items-center justify-between gap-3 shadow-xs">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Palette className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span className="truncate">{themeToast}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setThemeToast(null)}
+                className="p-1 rounded-lg hover:bg-emerald-100 cursor-pointer shrink-0"
+                aria-label="Cerrar notificación de estilo"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          )}
           {trialBannerMessage && (
             <div className="mb-6 p-4 rounded-2xl bg-cyan-50 border border-cyan-200 text-xs sm:text-sm text-[#0B1F3A] flex items-center justify-between gap-3">
               <span>{trialBannerMessage}</span>
@@ -853,7 +1047,8 @@ function AulaListaWorkspace() {
               serverTime={serverTime}
               materialsCount={materials.length}
               selectedThemeId={themeId}
-              onSelectTheme={handleSelectTheme}
+              onSelectTheme={handleSaveTheme}
+              onOpenThemePicker={handleOpenThemePicker}
               onProfileRefresh={() => refreshProfileAndConfig(user)}
               onSignOut={handleSignOut}
             />
@@ -877,15 +1072,18 @@ function AulaListaWorkspace() {
 
         <ThemePickerModal
           open={themePickerOpen}
-          selectedThemeId={themeId}
-          onSelectTheme={handleSelectTheme}
-          onClose={() => setThemePickerOpen(false)}
+          savedThemeId={themeId}
+          previewThemeId={effectiveThemeId}
+          saving={savingTheme}
+          onPreviewTheme={(id) => setDraftThemeId(id)}
+          onSaveTheme={handleSaveTheme}
+          onCancel={handleCancelThemePicker}
         />
 
         {/* Mobile Bottom Thumb Navigation (Compact <= 56px, respects 15% mobile sticky cap) */}
         <nav
           aria-label="Navegación móvil"
-          className="lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 bg-white border-t border-slate-200 grid grid-cols-5"
+          className="al-mobile-nav lg:hidden fixed bottom-0 inset-x-0 z-30 h-14 border-t grid grid-cols-5 transition-colors duration-300"
         >
           {(
             [
@@ -902,8 +1100,17 @@ function AulaListaWorkspace() {
                 key={item.id}
                 type="button"
                 onClick={() => navigateTo(item.id)}
+                style={
+                  active
+                    ? { color: activeTheme.isDark ? '#F0CE7B' : activeTheme.accentBg }
+                    : undefined
+                }
                 className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
-                  active ? 'text-[#1D63FF]' : 'text-slate-500'
+                  active
+                    ? 'font-semibold'
+                    : activeTheme.isDark
+                    ? 'text-slate-400'
+                    : 'text-slate-500'
                 }`}
               >
                 <Icon className="w-4 h-4" />
@@ -914,7 +1121,9 @@ function AulaListaWorkspace() {
           <button
             type="button"
             onClick={() => setMobileMenuOpen(true)}
-            className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium text-slate-500 cursor-pointer"
+            className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium cursor-pointer ${
+              activeTheme.isDark ? 'text-slate-400' : 'text-slate-500'
+            }`}
           >
             <Menu className="w-4 h-4" />
             <span>Más</span>

@@ -221,6 +221,7 @@ export interface UserProfile {
   aiBonusCredits: number;
   aiUsedCount: number;
   usageCycleKey?: string;
+  preferredTheme?: string;
   activeDeviceId?: string;
   activeDeviceLabel?: string;
   deviceSwitchCount?: number;

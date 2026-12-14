@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
   --font-display: "Bricolage Grotesque", ui-sans-serif, system-ui, sans-serif;
@@ -16,6 +17,22 @@
   --color-gold-400: #DFB75B;
 }
 
+:root {
+  --al-canvas: #EFF4FB;
+  --al-surface: #FFFFFF;
+  --al-surface-alt: #F4F7FC;
+  --al-border: #DCE5F2;
+  --al-heading: #061325;
+  --al-sidebar: #061325;
+  --al-accent: #1D63FF;
+  --al-accent-hover: #154ED6;
+  --al-accent-text: #FFFFFF;
+  --al-gold: #DFB75B;
+  --al-header-bg: rgba(255, 255, 255, 0.92);
+  --al-header-border: #DCE5F2;
+  --al-soft-tint: #EAF1FF;
+}
+
 @layer base {
   html {
     font-family: var(--font-sans);
@@ -30,6 +47,193 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+}
+
+/* ==========================================================================
+   Windows-Style Dynamic Workspace Personalization (8 Executive Palettes)
+   Harmonizes workspace shell, headers, primary buttons, cards & headings
+   while keeping official AULALISTA logo and print documents crisp.
+   ========================================================================== */
+
+.aulalista-workspace {
+  background-color: var(--al-canvas);
+  transition: background-color 220ms ease, color 220ms ease;
+}
+
+.aulalista-workspace .al-workspace-header {
+  background-color: var(--al-header-bg);
+  border-bottom-color: var(--al-header-border);
+}
+
+.aulalista-workspace .al-mobile-nav {
+  background-color: var(--al-surface);
+  border-top-color: var(--al-header-border);
+}
+
+/* Harmonize primary brand accents inside workspace main content across all 8 palettes */
+.aulalista-workspace main .bg-\[\#1D63FF\] {
+  background-color: var(--al-accent);
+  color: var(--al-accent-text);
+}
+
+.aulalista-workspace main .bg-\[\#1D63FF\]:hover,
+.aulalista-workspace main .hover\:bg-\[\#154ED6\]:hover {
+  background-color: var(--al-accent-hover);
+}
+
+.aulalista-workspace main .bg-\[\#0B1F3A\] {
+  background-color: var(--al-sidebar);
+}
+
+.aulalista-workspace main .text-\[\#1D63FF\] {
+  color: var(--al-accent);
+}
+
+.aulalista-workspace main .border-\[\#1D63FF\] {
+  border-color: var(--al-accent);
+}
+
+.aulalista-workspace[data-dark="false"] main .text-\[\#0B1F3A\] {
+  color: var(--al-heading);
+}
+
+.aulalista-workspace[data-dark="false"] main .bg-white {
+  background-color: var(--al-surface);
+}
+
+.aulalista-workspace[data-dark="false"] main .bg-\[\#F7F9FC\] {
+  background-color: var(--al-surface-alt);
+}
+
+.aulalista-workspace[data-dark="false"] main .border-slate-200 {
+  border-color: var(--al-border);
+}
+
+/* ==========================================================================
+   Option 6: Negro Ónix y Oro — True Executive Dark Mode (WCAG AA Contrast)
+   ========================================================================== */
+.aulalista-workspace[data-dark="true"] {
+  background-color: #0B0F16;
+  color: #E2E8F0;
+}
+
+.aulalista-workspace[data-dark="true"] main .bg-white,
+.aulalista-workspace[data-dark="true"] main .bg-white\/95,
+.aulalista-workspace[data-dark="true"] main .bg-white\/90 {
+  background-color: #151C28;
+  color: #E2E8F0;
+}
+
+.aulalista-workspace[data-dark="true"] main .bg-\[\#F7F9FC\],
+.aulalista-workspace[data-dark="true"] main .bg-slate-50,
+.aulalista-workspace[data-dark="true"] main .bg-slate-100,
+.aulalista-workspace[data-dark="true"] main .bg-blue-50,
+.aulalista-workspace[data-dark="true"] main .bg-cyan-50 {
+  background-color: #1D2636;
+  color: #E2E8F0;
+}
+
+.aulalista-workspace[data-dark="true"] main .bg-emerald-50 {
+  background-color: rgba(16, 185, 129, 0.14);
+  color: #A7F3D0;
+}
+
+.aulalista-workspace[data-dark="true"] main .bg-amber-50 {
+  background-color: rgba(212, 167, 69, 0.15);
+  color: #FDE68A;
+}
+
+.aulalista-workspace[data-dark="true"] main .bg-rose-50,
+.aulalista-workspace[data-dark="true"] main .bg-red-50 {
+  background-color: rgba(244, 63, 94, 0.14);
+  color: #FECDD3;
+}
+
+.aulalista-workspace[data-dark="true"] main .border-slate-200,
+.aulalista-workspace[data-dark="true"] main .border-slate-200\/80,
+.aulalista-workspace[data-dark="true"] main .border-slate-300,
+.aulalista-workspace[data-dark="true"] main .border-slate-100,
+.aulalista-workspace[data-dark="true"] main .border-blue-200,
+.aulalista-workspace[data-dark="true"] main .border-cyan-200 {
+  border-color: #2A3548;
+}
+
+.aulalista-workspace[data-dark="true"] main .text-\[\#0B1F3A\],
+.aulalista-workspace[data-dark="true"] main .text-\[\#0F172A\],
+.aulalista-workspace[data-dark="true"] main .text-slate-900,
+.aulalista-workspace[data-dark="true"] main .text-slate-800 {
+  color: #F8FAFC;
+}
+
+.aulalista-workspace[data-dark="true"] main .text-slate-700,
+.aulalista-workspace[data-dark="true"] main .text-slate-600 {
+  color: #CBD5E1;
+}
+
+.aulalista-workspace[data-dark="true"] main .text-slate-500,
+.aulalista-workspace[data-dark="true"] main .text-slate-400 {
+  color: #94A3B8;
+}
+
+.aulalista-workspace[data-dark="true"] main .bg-\[\#1D63FF\],
+.aulalista-workspace[data-dark="true"] main .bg-\[\#1D63FF\] span,
+.aulalista-workspace[data-dark="true"] main .bg-\[\#1D63FF\] svg {
+  color: #0B0F16;
+}
+
+.aulalista-workspace[data-dark="true"] main input,
+.aulalista-workspace[data-dark="true"] main select,
+.aulalista-workspace[data-dark="true"] main textarea {
+  background-color: #101722;
+  border-color: #334155;
+  color: #F8FAFC;
+}
+
+.aulalista-workspace[data-dark="true"] main input::placeholder,
+.aulalista-workspace[data-dark="true"] main textarea::placeholder {
+  color: #7C8CA4;
+}
+
+.aulalista-workspace[data-dark="true"] main input:focus,
+.aulalista-workspace[data-dark="true"] main select:focus,
+.aulalista-workspace[data-dark="true"] main textarea:focus {
+  background-color: #141D2B;
+  border-color: #D4A745;
+}
+
+.aulalista-workspace[data-dark="true"] main .hover\:bg-slate-50:hover,
+.aulalista-workspace[data-dark="true"] main .hover\:bg-slate-100:hover {
+  background-color: #222E42;
+}
+
+.aulalista-workspace[data-dark="true"] main table thead {
+  background-color: #1B2535;
+}
+
+.aulalista-workspace[data-dark="true"] main table tbody tr:hover {
+  background-color: rgba(212, 167, 69, 0.06);
+}
+
+/* Signature Gorgeous "Paleta de colores" Button */
+.al-palette-btn {
+  background: linear-gradient(135deg, #0B1F3A 0%, #1D4ED8 52%, #0E7490 100%);
+  border: 1px solid rgba(223, 183, 91, 0.65);
+  box-shadow: 0 2px 10px rgba(11, 31, 58, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
+}
+
+.al-palette-btn:hover {
+  background: linear-gradient(135deg, #0E294D 0%, #2563EB 52%, #0891B2 100%);
+  border-color: #F0CE7B;
+  box-shadow: 0 4px 16px rgba(29, 99, 255, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  transform: translateY(-1px);
+}
+
+.aulalista-workspace[data-dark="true"] .al-palette-btn {
+  background: linear-gradient(135deg, #1E293B 0%, #9E7423 55%, #D4A745 100%);
+  border-color: rgba(240, 206, 123, 0.85);
+  box-shadow: 0 2px 12px rgba(212, 167, 69, 0.24), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  color: #FFFFFF;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -60,12 +264,19 @@
   background: rgba(11, 31, 58, 0.34);
 }
 
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(212, 167, 69, 0.32);
+}
+
 @media print {
   @page {
     margin: 1.5cm;
   }
 
-  body {
+  body,
+  .aulalista-workspace,
+  .aulalista-workspace main,
+  .aulalista-workspace main * {
     background: #ffffff !important;
     color: #0f172a !important;
     -webkit-print-color-adjust: exact;
@@ -91,4 +302,3 @@
     page-break-inside: avoid;
   }
 }
-

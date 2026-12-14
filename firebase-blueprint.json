@@ -19,6 +19,7 @@
         "aiBonusCredits": { "type": "number" },
         "aiUsedCount": { "type": "number" },
         "usageCycleKey": { "type": "string", "maxLength": 10, "pattern": "^20[2-9][0-9]-(0[1-9]|1[0-2])$" },
+        "preferredTheme": { "type": "string", "minLength": 1, "maxLength": 40, "pattern": "^[a-z0-9\\-]+$" },
         "activeDeviceId": { "type": "string", "maxLength": 128 },
         "activeDeviceLabel": { "type": "string", "maxLength": 120 },
         "deviceSwitchCount": { "type": "number" },

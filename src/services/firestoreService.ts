@@ -489,6 +489,20 @@ export async function updateUserPreferences(
   }
 }
 
+export async function saveUserPreferredTheme(uid: string, themeId: string): Promise<void> {
+  const path = `users/${uid}`;
+  const cleanThemeId = themeId.trim().toLowerCase().slice(0, 40);
+  if (!/^[a-z0-9-]+$/.test(cleanThemeId)) return;
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      preferredTheme: cleanThemeId,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function incrementUserUsageAndLog(
   profile: UserProfile,
   moduleType: ModuleType | 'asistente',

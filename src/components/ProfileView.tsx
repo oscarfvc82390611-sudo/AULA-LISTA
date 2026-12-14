@@ -19,7 +19,7 @@ import {
   formatCop,
   getNextRenewalDateLabel,
 } from '../constants/education';
-import type { AppThemeId } from '../constants/themes';
+import { COLOR_SHOWCASE_THEMES, type AppThemeId } from '../constants/themes';
 import { redeemLicenseCode, updateUserPreferences } from '../services/firestoreService';
 import type { ServerTimeInfo, SystemConfig, UserProfile } from '../types';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -32,7 +32,8 @@ interface ProfileViewProps {
   serverTime?: ServerTimeInfo | null;
   materialsCount: number;
   selectedThemeId: AppThemeId;
-  onSelectTheme: (id: AppThemeId) => void;
+  onSelectTheme: (id: AppThemeId) => Promise<void> | void;
+  onOpenThemePicker?: () => void;
   onProfileRefresh: () => Promise<void>;
   onSignOut: () => Promise<void>;
 }
@@ -44,6 +45,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   materialsCount,
   selectedThemeId,
   onSelectTheme,
+  onOpenThemePicker,
   onProfileRefresh,
   onSignOut,
 }) => {
@@ -302,22 +304,37 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
       {/* Visual Background & Color Theme Selector */}
       <section className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-4">
-        <div className="flex items-center gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-[#0B1F3A] text-[#DFB75B] flex items-center justify-center">
-            <Palette className="w-4 h-4" />
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="w-9 h-9 rounded-xl bg-[#0B1F3A] text-[#DFB75B] flex items-center justify-center shrink-0">
+              <Palette className="w-4 h-4" />
+            </div>
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#0B1F3A]">
+                Paleta de colores de AULALISTA (8 estilos)
+              </h2>
+              <p className="text-xs text-slate-500">
+                Elige tu estilo favorito y se guardará automáticamente en tu cuenta para celular y computador.
+              </p>
+            </div>
           </div>
-          <div>
-            <h2 className="font-display text-lg font-bold text-[#0B1F3A]">
-              Fondo visual y paleta de colores
-            </h2>
-            <p className="text-xs text-slate-500">
-              Selecciona cualquier foto para ver en tiempo real cómo cambia el fondo y los colores de AULALISTA.
-            </p>
-          </div>
+          {onOpenThemePicker && (
+            <button
+              type="button"
+              onClick={onOpenThemePicker}
+              className="al-palette-btn inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer shrink-0"
+            >
+              <Palette className="w-3.5 h-3.5 text-[#F0CE7B]" />
+              <span>Abrir vista previa</span>
+            </button>
+          )}
         </div>
         <ThemeGalleryGrid
           selectedThemeId={selectedThemeId}
+          savedThemeId={selectedThemeId}
           onSelectTheme={onSelectTheme}
+          themesList={COLOR_SHOWCASE_THEMES}
+          actionMode="apply"
         />
       </section>
 

@@ -67,7 +67,7 @@ service cloud.firestore {
           'uid', 'email', 'displayName', 'institution', 'defaultLevel',
           'customSubjects', 'role', 'licenseStatus', 'licenseCode', 'lastPackCode',
           'aiMonthlyLimit', 'aiBonusCredits', 'aiUsedCount', 'usageCycleKey',
-          'activeDeviceId', 'activeDeviceLabel', 'deviceSwitchCount',
+          'preferredTheme', 'activeDeviceId', 'activeDeviceLabel', 'deviceSwitchCount',
           'trialUnlocked', 'trialTokenUsed',
           'licenseActivatedAt', 'createdAt', 'updatedAt'
         ])
@@ -85,6 +85,7 @@ service cloud.firestore {
         && data.aiBonusCredits is int && data.aiBonusCredits >= 0 && data.aiBonusCredits <= 10000
         && data.aiUsedCount is int && data.aiUsedCount >= 0 && data.aiUsedCount <= 100000
         && (!('usageCycleKey' in data) || (data.usageCycleKey is string && data.usageCycleKey.matches('^20[2-9][0-9]-(0[1-9]|1[0-2])$')))
+        && (!('preferredTheme' in data) || (data.preferredTheme is string && data.preferredTheme.size() >= 1 && data.preferredTheme.size() <= 40 && data.preferredTheme.matches('^[a-z0-9\\-]+$')))
         && (!('activeDeviceId' in data) || isValidString(data.activeDeviceId, 0, 128))
         && (!('activeDeviceLabel' in data) || isValidString(data.activeDeviceLabel, 0, 120))
         && (!('deviceSwitchCount' in data) || (data.deviceSwitchCount is int && data.deviceSwitchCount >= 0 && data.deviceSwitchCount <= 500))
@@ -312,10 +313,10 @@ service cloud.firestore {
             'aiUsedCount', 'usageCycleKey', 'activeDeviceId', 'activeDeviceLabel',
             'deviceSwitchCount', 'trialUnlocked', 'trialTokenUsed', 'updatedAt'
           ]))
-          // Tier 2A: Teacher updates profile preferences and custom subjects
+          // Tier 2A: Teacher updates profile preferences, visual theme, and custom subjects
           || (isOwner(userId)
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'displayName', 'institution', 'defaultLevel', 'customSubjects', 'updatedAt'
+                'displayName', 'institution', 'defaultLevel', 'customSubjects', 'preferredTheme', 'updatedAt'
               ]))
           // Tier 2B: Teacher increments AI usage counter by 1 within quota
           || (isOwner(userId)
