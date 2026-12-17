@@ -363,6 +363,11 @@ REGLAS DE CALIDAD:
 export const gradingSchema: Schema = {
   type: Type.OBJECT,
   properties: {
+    detectedStudentName: {
+      type: Type.STRING,
+      description:
+        'Nombre completo del estudiante detectado en las hojas fotografiadas si es visible y legible; si no aparece o no se adjuntaron fotos, devuelve cadena vacía "".',
+    },
     scoreEarned: { type: Type.NUMBER, description: 'Puntaje total obtenido por el estudiante.' },
     totalPoints: { type: Type.NUMBER, description: 'Puntaje máximo posible de la evaluación.' },
     percentage: { type: Type.NUMBER, description: 'Porcentaje de acierto de 0 a 100.' },
@@ -402,6 +407,7 @@ export const gradingSchema: Schema = {
     },
   },
   required: [
+    'detectedStudentName',
     'scoreEarned',
     'totalPoints',
     'percentage',

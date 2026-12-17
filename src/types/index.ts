@@ -401,6 +401,7 @@ export interface QrAuditLog {
 }
 
 export interface AiGradeResponse {
+  detectedStudentName?: string;
   scoreEarned: number;
   totalPoints: number;
   percentage: number;

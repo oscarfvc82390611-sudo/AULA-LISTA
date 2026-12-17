@@ -637,6 +637,7 @@ export async function apiGradeWithAi(
     };
     sheetImageBase64?: string;
     sheetImageMime?: string;
+    sheetImages?: Array<{ base64: string; mime: string }>;
   }
 ): Promise<AiGradeResponse> {
   const headers = await getAuthHeaders({

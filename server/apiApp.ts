@@ -1481,6 +1481,7 @@ Directrices:
           studentResponses,
           sheetImageBase64,
           sheetImageMime,
+          sheetImages,
         } = req.body as {
           evaluationTitle?: string;
           subject?: string;
@@ -1494,6 +1495,7 @@ Directrices:
           };
           sheetImageBase64?: string;
           sheetImageMime?: string;
+          sheetImages?: Array<{ base64?: string; mime?: string }>;
         };
 
         if (!evaluationContent || typeof evaluationContent !== 'object') {
@@ -1501,46 +1503,76 @@ Directrices:
           return;
         }
 
-        const cleanStudentLabel = String(studentLabel || 'Estudiante').trim().slice(0, 120);
+        const allowedMimes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+        const MAX_SHEET_PAGES = 6;
+        const MAX_TOTAL_BASE64_CHARS = 5_000_000;
+        const normalizedImages: Array<{ mimeType: string; data: string }> = [];
+        let totalBase64Chars = 0;
+
+        const rawImagesList: Array<{ base64?: string; mime?: string }> = Array.isArray(sheetImages) && sheetImages.length > 0
+          ? sheetImages.slice(0, MAX_SHEET_PAGES)
+          : sheetImageBase64
+            ? [{ base64: sheetImageBase64, mime: sheetImageMime }]
+            : [];
+
+        for (const img of rawImagesList) {
+          if (!img || typeof img.base64 !== 'string') continue;
+          const cleanBase64 = img.base64.replace(/^data:image\/\w+;base64,/, '').trim();
+          if (!cleanBase64) continue;
+          if (totalBase64Chars + cleanBase64.length > MAX_TOTAL_BASE64_CHARS) {
+            break;
+          }
+          const safeMime = allowedMimes.has(String(img.mime)) ? String(img.mime) : 'image/jpeg';
+          normalizedImages.push({ mimeType: safeMime, data: cleanBase64 });
+          totalBase64Chars += cleanBase64.length;
+        }
+
+        const cleanStudentLabel = String(studentLabel || '').trim().slice(0, 120);
+        const pageCount = normalizedImages.length;
 
         const promptText = `
-Actúa como un evaluador pedagógico riguroso y justo de AULALISTA.
-Califica la entrega del estudiante comparándola estrictamente con la clave y criterios de la evaluación del docente.
+Actúa como un evaluador pedagógico riguroso, preciso y justo de AULALISTA.
+Tu tarea es calificar automáticamente la evaluación del estudiante comparándola estrictamente con la clave y criterios oficiales del docente.
 
 EVALUACIÓN:
 - Título: ${String(evaluationTitle || '').slice(0, 200)}
 - Asignatura o especialidad: ${String(subject || '').slice(0, 100)}
 - Nivel: ${String(level || '').slice(0, 80)}
-- Estudiante / Código: ${cleanStudentLabel}
+- Nombre indicado por el docente: ${cleanStudentLabel || '(No ingresado manualmente — intenta leer el nombre del estudiante en el encabezado de las hojas si aparece)'}
 
 CLAVE Y PREGUNTAS DE LA EVALUACIÓN (JSON):
 ${JSON.stringify(evaluationContent).slice(0, 14000)}
 
-RESPUESTAS REGISTRADAS DEL ESTUDIANTE (JSON):
+RESPUESTAS DIGITADAS POR EL DOCENTE (JSON — puede estar vacío si el docente solo subió fotos):
 ${JSON.stringify(studentResponses || {}).slice(0, 8000)}
 
 ${
-  sheetImageBase64
-    ? 'ADJUNTO: También se incluye una fotografía de la hoja de respuestas del estudiante. Lee las respuestas manuscritas o marcadas en la imagen y combínalas con las respuestas registradas (prioriza la imagen si algún campo en texto está vacío).'
-    : ''
+  pageCount > 0
+    ? `HOJAS FOTOGRAFIADAS ADJUNTAS: Se adjuntan ${pageCount} fotografía(s) en orden (Hoja 1 a Hoja ${pageCount}) del examen respondido por el estudiante.
+INSTRUCCIONES DE LECTURA VISUAL MULTI-HOJA:
+- Examina TODAS las ${pageCount} hojas con sumo cuidado: busca respuestas de selección múltiple (círculos, X, subrayados, chulitos o letras escritas), respuestas de Verdadero/Falso (V/F o palabras marcadas) y textos manuscritos de preguntas abiertas que pueden estar repartidos en cualquiera de las hojas.
+- Si una pregunta fue respondida en una hoja distinta o continúa en la siguiente hoja, intégrala completa antes de asignar puntaje.
+- Si el campo "RESPUESTAS DIGITADAS POR EL DOCENTE" está vacío, califica 100% automáticamente a partir de lo que leas en las fotografías. Si hay respuestas digitadas manualmente, combínalas dando prioridad a las correcciones manuales si difieren.
+- Si una pregunta no aparece respondida en ninguna hoja, registra studentAnswer como "Sin respuesta" y asigna 0 puntos en esa pregunta.
+- Si en el encabezado o portada de alguna hoja aparece escrito el nombre del estudiante, devuélvelo limpio en "detectedStudentName". Si no es legible o no aparece, devuelve "".`
+    : 'No se adjuntaron fotografías; califica usando las respuestas digitadas por el docente y devuelve detectedStudentName como "".'
 }
 
 REGLAS DE CALIFICACIÓN:
-- Evalúa CADA pregunta de selección múltiple (multipleChoice), verdadero/falso (trueFalse) y preguntas abiertas (openQuestion).
+- Evalúa CADA pregunta de selección múltiple (multipleChoice), verdadero/falso (trueFalse) y preguntas abiertas (openQuestion) en el orden exacto de la evaluación.
 - En preguntas abiertas, otorga puntaje parcial justo según los criterios de calificación (gradingCriteria) y la respuesta esperada.
-- Calcula scoreEarned, totalPoints, percentage (0 a 100) y gradeScale5 (escala colombiana 0.0 a 5.0 con 1 decimal).
-- Devuelve retroalimentación clara y formativa en español.
+- Verifica que scoreEarned sea exactamente la suma de pointsEarned de todos los itemResults, y totalPoints sea la suma de maxPoints.
+- Calcula percentage (0 a 100 redondeado) y gradeScale5 (escala colombiana de 0.0 a 5.0 redondeada a 1 decimal, calculada proporcionalmente como (scoreEarned / totalPoints) * 5).
+- Devuelve retroalimentación clara, cordial y formativa en español.
 `.trim();
 
         const parts: Array<{ text?: string; inlineData?: { mimeType: string; data: string } }> = [];
-        if (sheetImageBase64 && typeof sheetImageBase64 === 'string') {
-          const allowedMimes = new Set(['image/jpeg', 'image/png', 'image/webp']);
-          const safeMime = allowedMimes.has(String(sheetImageMime)) ? String(sheetImageMime) : 'image/jpeg';
-          const cleanBase64 = sheetImageBase64.replace(/^data:image\/\w+;base64,/, '');
-          if (cleanBase64.length > 0 && cleanBase64.length <= 5_500_000) {
-            parts.push({ inlineData: { mimeType: safeMime, data: cleanBase64 } });
-          }
-        }
+        normalizedImages.forEach((img, index) => {
+          parts.push({
+            text: `--- HOJA ${index + 1} DE ${pageCount} DEL EXAMEN DEL ESTUDIANTE ---`,
+          });
+          parts.push({ inlineData: { mimeType: img.mimeType, data: img.data } });
+        });
         parts.push({ text: promptText });
 
         const response = await callGeminiWithBackoff(() =>
@@ -1549,7 +1581,7 @@ REGLAS DE CALIFICACIÓN:
             contents: { parts },
             config: {
               systemInstruction:
-                'Eres el Calificador oficial de AULALISTA. Calificas evaluaciones docentes con precisión matemática, equidad pedagógica y claridad en español.',
+                'Eres el Calificador IA oficial de AULALISTA. Lees exámenes reales fotografiados de una o varias hojas con alta precisión visual, calificas automáticamente contra la clave oficial con exactitud matemática y entregas retroalimentación pedagógica clara en español.',
               responseMimeType: 'application/json',
               responseSchema: gradingSchema,
             },

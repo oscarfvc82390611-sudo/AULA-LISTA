@@ -2,8 +2,13 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import jsQR from 'jsqr';
 import {
   AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  BookOpenCheck,
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardCheck,
   Download,
   Eye,
@@ -22,6 +27,8 @@ import {
   Sparkles,
   Trash2,
   Upload,
+  UserCheck,
+  UserPlus,
   X,
 } from 'lucide-react';
 import { incrementUserUsageAndLog } from '../services/firestoreService';
@@ -46,7 +53,15 @@ import {
   syncQrLockoutState,
   type GradingSessionState,
 } from '../services/qrSecurityService';
+import { generateLocalEntryId } from '../services/studentAnalytics';
+import {
+  listTeacherCourses,
+  listTeacherStudents,
+  updateStudentGrades,
+} from '../services/studentFirestoreService';
+import { ensureAndSyncStudentReportCard } from '../services/studentReportCardService';
 import type {
+  AcademicPeriod,
   AiGradeResponse,
   AppSection,
   EducationalMaterial,
@@ -55,6 +70,9 @@ import type {
   GradingRecord,
   QrAuditLog,
   QrSecurityConfig,
+  StudentCourse,
+  StudentGradeEntry,
+  StudentRecord,
   UserProfile,
 } from '../types';
 import { QrSecuritySettingsCard } from './QrSecuritySettingsCard';
@@ -93,6 +111,72 @@ function formatCountdown(ms: number): string {
   return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
 }
 
+const MAX_SHEET_PAGES = 6;
+
+interface SheetImageItem {
+  id: string;
+  base64: string;
+  mime: string;
+  previewUrl: string;
+  name: string;
+}
+
+function normalizeNameForMatch(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function findBestMatchingStudent(
+  candidateName: string,
+  students: StudentRecord[]
+): StudentRecord | null {
+  const normCandidate = normalizeNameForMatch(candidateName);
+  if (!normCandidate || normCandidate === 'estudiante sin nombre') return null;
+
+  const activeStudents = students.filter((s) => s.status !== 'retirado');
+  if (activeStudents.length === 0) return null;
+
+  const candidateTokens = normCandidate.split(' ').filter((t) => t.length >= 2);
+  let bestStudent: StudentRecord | null = null;
+  let bestScore = 0;
+
+  for (const student of activeStudents) {
+    const normStudent = normalizeNameForMatch(student.fullName);
+    if (!normStudent) continue;
+
+    if (normStudent === normCandidate) {
+      return student;
+    }
+
+    let score = 0;
+    if (normStudent.includes(normCandidate) || normCandidate.includes(normStudent)) {
+      score = 90;
+    } else if (candidateTokens.length > 0) {
+      const studentTokens = normStudent.split(' ').filter((t) => t.length >= 2);
+      const matchedTokens = candidateTokens.filter((ct) =>
+        studentTokens.some((st) => st === ct || (ct.length >= 4 && st.startsWith(ct)))
+      );
+      if (matchedTokens.length >= 2) {
+        score = 60 + matchedTokens.length * 10;
+      } else if (matchedTokens.length === 1 && matchedTokens[0].length >= 5) {
+        score = 40;
+      }
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      bestStudent = student;
+    }
+  }
+
+  return bestScore >= 40 ? bestStudent : null;
+}
+
 function compressImageFileToJpeg(file: File): Promise<{ base64: string; mime: string; previewUrl: string }> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -101,7 +185,7 @@ function compressImageFileToJpeg(file: File): Promise<{ base64: string; mime: st
       const img = new Image();
       img.onerror = () => reject(new Error('Formato de imagen no compatible.'));
       img.onload = () => {
-        const maxDim = 1400;
+        const maxDim = 1200;
         let width = img.width;
         let height = img.height;
         if (width > maxDim || height > maxDim) {
@@ -118,7 +202,7 @@ function compressImageFileToJpeg(file: File): Promise<{ base64: string; mime: st
           return;
         }
         ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.82);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.72);
         const base64 = dataUrl.split(',')[1] || '';
         resolve({ base64, mime: 'image/jpeg', previewUrl: dataUrl });
       };
@@ -213,9 +297,25 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
   const [mcAnswers, setMcAnswers] = useState<Record<string, string>>({});
   const [tfAnswers, setTfAnswers] = useState<Record<string, string>>({});
   const [openAnswers, setOpenAnswers] = useState<Record<string, string>>({});
-  const [sheetImage, setSheetImage] = useState<{ base64: string; mime: string; previewUrl: string } | null>(null);
+  const [sheetImages, setSheetImages] = useState<SheetImageItem[]>([]);
+  const [processingPhotos, setProcessingPhotos] = useState(false);
+  const [showManualInputs, setShowManualInputs] = useState(false);
   const [gradingLoading, setGradingLoading] = useState(false);
   const [latestResult, setLatestResult] = useState<AiGradeResponse | null>(null);
+  const [latestSavedRecord, setLatestSavedRecord] = useState<GradingRecord | null>(null);
+  const [detectedNameUsed, setDetectedNameUsed] = useState(false);
+
+  // 1-Click Send Grade to "Mis Estudiantes y Notas" State
+  const [teacherCourses, setTeacherCourses] = useState<StudentCourse[]>([]);
+  const [teacherStudents, setTeacherStudents] = useState<StudentRecord[]>([]);
+  const [selectedCourseId, setSelectedCourseId] = useState<string>('');
+  const [selectedStudentId, setSelectedStudentId] = useState<string>('');
+  const [autoMatchedStudentId, setAutoMatchedStudentId] = useState<string | null>(null);
+  const [selectedPeriod, setSelectedPeriod] = useState<AcademicPeriod>('P1');
+  const [gradeWeight, setGradeWeight] = useState<number>(20);
+  const [sendingToGradebook, setSendingToGradebook] = useState(false);
+  const [gradebookSentInfo, setGradebookSentInfo] = useState<string | null>(null);
+  const [gradebookError, setGradebookError] = useState<string | null>(null);
 
   // QR Management Tab State
   const [qrPreview, setQrPreview] = useState<{ qr: EvaluationQr; dataUrl: string } | null>(null);
@@ -260,18 +360,22 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
     void loadSecurityConfig();
   }, [loadSecurityConfig]);
 
-  // Load private QRs, grading records, and audit logs ONLY when unlocked
+  // Load private QRs, grading records, audit logs, and teacher's courses/students ONLY when unlocked
   const refreshWorkspaceData = useCallback(async () => {
     setLoadingWorkspaceData(true);
     try {
-      const [qrs, records, logs] = await Promise.all([
+      const [qrs, records, logs, courses, students] = await Promise.all([
         listTeacherEvaluationQrs(profile.uid),
         listTeacherGradingRecords(profile.uid),
         listQrAuditLogs(profile.uid),
+        listTeacherCourses(profile.uid).catch(() => [] as StudentCourse[]),
+        listTeacherStudents(profile.uid).catch(() => [] as StudentRecord[]),
       ]);
       setEvaluationQrs(qrs);
       setGradingRecords(records);
       setAuditLogs(logs);
+      setTeacherCourses(courses);
+      setTeacherStudents(students);
     } catch (err) {
       console.error('Error loading Calificador IA workspace data:', err);
     } finally {
@@ -376,8 +480,13 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
       setMcAnswers({});
       setTfAnswers({});
       setOpenAnswers({});
-      setSheetImage(null);
+      setSheetImages([]);
+      setShowManualInputs(false);
       setLatestResult(null);
+      setLatestSavedRecord(null);
+      setDetectedNameUsed(false);
+      setGradebookSentInfo(null);
+      setGradebookError(null);
       setManualQrInput(token);
       setScanStatus({
         type: 'success',
@@ -543,26 +652,99 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
     setActiveEvaluation(null);
     setActiveQrToken('');
     setLatestResult(null);
+    setLatestSavedRecord(null);
+    setSheetImages([]);
+    setGradebookSentInfo(null);
+    setGradebookError(null);
   };
 
-  const handleSheetPhotoChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+  const handleResetForNextStudent = () => {
+    setStudentLabel('');
+    setMcAnswers({});
+    setTfAnswers({});
+    setOpenAnswers({});
+    setSheetImages([]);
+    setShowManualInputs(false);
+    setLatestResult(null);
+    setLatestSavedRecord(null);
+    setDetectedNameUsed(false);
+    setGradebookSentInfo(null);
+    setGradebookError(null);
+    setAutoMatchedStudentId(null);
+    setSelectedStudentId('');
+    setScanStatus(null);
+  };
+
+  const handleAddSheetPhotos = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
     e.target.value = '';
-    if (!file) return;
+
+    const remainingSlots = MAX_SHEET_PAGES - sheetImages.length;
+    if (remainingSlots <= 0) {
+      setScanStatus({
+        type: 'error',
+        text: `Ya alcanzaste el máximo de ${MAX_SHEET_PAGES} hojas por estudiante. Elimina alguna si deseas agregar otra.`,
+      });
+      return;
+    }
+
+    const filesToProcess = files.slice(0, remainingSlots);
+    const skippedCount = files.length - filesToProcess.length;
+
+    setProcessingPhotos(true);
+    setScanStatus(null);
     try {
-      const compressed = await compressImageFileToJpeg(file);
-      setSheetImage(compressed);
+      const processed: SheetImageItem[] = [];
+      for (const file of filesToProcess) {
+        const compressed = await compressImageFileToJpeg(file);
+        processed.push({
+          id: `page_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          base64: compressed.base64,
+          mime: compressed.mime,
+          previewUrl: compressed.previewUrl,
+          name: file.name || 'Hoja de examen',
+        });
+      }
+      setSheetImages((prev) => [...prev, ...processed].slice(0, MAX_SHEET_PAGES));
+      if (skippedCount > 0) {
+        setScanStatus({
+          type: 'error',
+          text: `Se agregaron ${processed.length} hoja(s). El máximo permitido por estudiante es de ${MAX_SHEET_PAGES} hojas.`,
+        });
+      }
     } catch (err) {
       setScanStatus({
         type: 'error',
-        text: err instanceof Error ? err.message : 'No se pudo cargar la foto de la evaluación.',
+        text: err instanceof Error ? err.message : 'No se pudieron procesar las fotografías de las hojas.',
       });
+    } finally {
+      setProcessingPhotos(false);
     }
+  };
+
+  const handleRemoveSheetPhoto = (id: string) => {
+    setSheetImages((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const handleMoveSheetPhoto = (index: number, direction: -1 | 1) => {
+    setSheetImages((prev) => {
+      const target = index + direction;
+      if (target < 0 || target >= prev.length) return prev;
+      const next = [...prev];
+      const temp = next[index];
+      next[index] = next[target];
+      next[target] = temp;
+      return next;
+    });
   };
 
   const handleRunAiGrading = async () => {
     if (!activeEvaluation || !gradingSession) return;
     setScanStatus(null);
+    setGradebookSentInfo(null);
+    setGradebookError(null);
 
     if (profile.licenseStatus === 'revoked') {
       setScanStatus({
@@ -586,15 +768,15 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
       Object.values(tfAnswers).some((v) => v.trim() !== '') ||
       Object.values(openAnswers).some((v) => v.trim() !== '');
 
-    if (!hasAnyTypedAnswer && !sheetImage) {
+    if (!hasAnyTypedAnswer && sheetImages.length === 0) {
       setScanStatus({
         type: 'error',
-        text: 'Registra al menos una respuesta del estudiante o adjunta la fotografía de su hoja de examen.',
+        text: 'Toma o sube al menos una foto de las hojas del estudiante (o ingresa respuestas manualmente) para calificar.',
       });
       return;
     }
 
-    const cleanStudent = studentLabel.trim() || 'Estudiante sin nombre';
+    const typedStudentName = studentLabel.trim();
     setGradingLoading(true);
     try {
       const result = await apiGradeWithAi(gradingSession.token, {
@@ -602,15 +784,24 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
         subject: activeEvaluation.subject,
         level: activeEvaluation.level,
         evaluationContent: activeEvaluation.content as EvaluationContent,
-        studentLabel: cleanStudent,
+        studentLabel: typedStudentName,
         studentResponses: {
           multipleChoice: mcAnswers,
           trueFalse: tfAnswers,
           openQuestions: openAnswers,
         },
-        sheetImageBase64: sheetImage?.base64,
-        sheetImageMime: sheetImage?.mime,
+        sheetImages: sheetImages.map((img) => ({ base64: img.base64, mime: img.mime })),
+        sheetImageBase64: sheetImages[0]?.base64,
+        sheetImageMime: sheetImages[0]?.mime,
       });
+
+      const detectedName = String(result.detectedStudentName || '').trim().slice(0, 120);
+      const usedDetected = !typedStudentName && Boolean(detectedName);
+      const finalStudentLabel = typedStudentName || detectedName || 'Estudiante sin nombre';
+      if (usedDetected) {
+        setStudentLabel(detectedName);
+      }
+      setDetectedNameUsed(usedDetected);
 
       await incrementUserUsageAndLog(
         profile,
@@ -625,7 +816,7 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
         qrToken: activeQrToken,
         evaluationTitle: activeEvaluation.title,
         subject: activeEvaluation.subject,
-        studentLabel: cleanStudent,
+        studentLabel: finalStudentLabel,
         gradeResult: result,
       });
 
@@ -634,15 +825,34 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
         'grading_completed',
         'info',
         activeQrToken,
-        `Calificación registrada para "${cleanStudent}" en "${activeEvaluation.title}": ${savedRecord.gradeScale5.toFixed(1)}/5.0 (${savedRecord.percentage}%).`
+        `Calificación registrada para "${finalStudentLabel}" en "${activeEvaluation.title}" (${sheetImages.length} hoja(s)): ${savedRecord.gradeScale5.toFixed(1)}/5.0 (${savedRecord.percentage}%).`
       ).catch(() => {});
 
       setLatestResult(result);
+      setLatestSavedRecord(savedRecord);
       setGradingRecords((prev) => [savedRecord, ...prev]);
+
+      // Auto-match student in "Mis Estudiantes y Notas" if available
+      const matchedStudent = findBestMatchingStudent(finalStudentLabel, teacherStudents);
+      if (matchedStudent) {
+        setSelectedCourseId(matchedStudent.courseId);
+        setSelectedStudentId(matchedStudent.id);
+        setAutoMatchedStudentId(matchedStudent.id);
+      } else {
+        setAutoMatchedStudentId(null);
+        setSelectedStudentId('');
+        if (!selectedCourseId && teacherCourses.length > 0) {
+          const subjectMatch = teacherCourses.find(
+            (c) => normalizeNameForMatch(c.subject) === normalizeNameForMatch(activeEvaluation.subject)
+          );
+          setSelectedCourseId((subjectMatch || teacherCourses[0]).id);
+        }
+      }
+
       void listQrAuditLogs(profile.uid).then(setAuditLogs).catch(() => {});
       setScanStatus({
         type: 'success',
-        text: `Calificación completada y guardada en tu historial privado (${savedRecord.gradeScale5.toFixed(1)} / 5.0).`,
+        text: `¡Listo! Calificación automática completada (${savedRecord.gradeScale5.toFixed(1)} / 5.0) y guardada en tu historial.`,
       });
     } catch (err) {
       const code = (err as { code?: string })?.code;
@@ -655,6 +865,89 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
       });
     } finally {
       setGradingLoading(false);
+    }
+  };
+
+  const studentsInSelectedCourse = useMemo(() => {
+    if (!selectedCourseId) return teacherStudents.filter((s) => s.status !== 'retirado');
+    return teacherStudents.filter(
+      (s) => s.courseId === selectedCourseId && s.status !== 'retirado'
+    );
+  }, [teacherStudents, selectedCourseId]);
+
+  const handleSendGradeToStudentBook = async () => {
+    if (!latestResult || !latestSavedRecord || !activeEvaluation) return;
+    setGradebookError(null);
+    setGradebookSentInfo(null);
+
+    const targetStudent = teacherStudents.find((s) => s.id === selectedStudentId);
+    if (!targetStudent) {
+      setGradebookError('Selecciona un estudiante de tu lista para guardar la nota.');
+      return;
+    }
+
+    const targetCourse = teacherCourses.find((c) => c.id === targetStudent.courseId);
+
+    setSendingToGradebook(true);
+    try {
+      const existingGrades = [...(targetStudent.grades || [])];
+      const existingIdx = existingGrades.findIndex(
+        (g) => g.sourceQrRecordId && g.sourceQrRecordId === latestSavedRecord.id
+      );
+
+      const cleanWeight = Math.max(0, Math.min(100, Number(gradeWeight) || 0));
+      const newEntry: StudentGradeEntry = {
+        id: existingIdx >= 0 ? existingGrades[existingIdx].id : generateLocalEntryId('grd'),
+        title: activeEvaluation.title.slice(0, 120),
+        category: 'evaluacion',
+        period: selectedPeriod,
+        score: Math.round(Math.max(0, Math.min(5, latestSavedRecord.gradeScale5)) * 100) / 100,
+        weight: cleanWeight,
+        date: new Date().toISOString().slice(0, 10),
+        comment: (latestResult.overallFeedback || 'Calificado con Calificador IA (QR)').slice(0, 300),
+        sourceQrRecordId: latestSavedRecord.id,
+      };
+
+      if (existingIdx >= 0) {
+        existingGrades[existingIdx] = newEntry;
+      } else {
+        existingGrades.unshift(newEntry);
+      }
+
+      const savedGrades = await updateStudentGrades(targetStudent.id, existingGrades);
+      const updatedStudent: StudentRecord = { ...targetStudent, grades: savedGrades };
+
+      setTeacherStudents((prev) =>
+        prev.map((s) => (s.id === targetStudent.id ? updatedStudent : s))
+      );
+
+      // Best-effort sync of the student's individual QR report card
+      let syncedQr = false;
+      if (targetCourse) {
+        try {
+          await ensureAndSyncStudentReportCard({
+            student: updatedStudent,
+            course: targetCourse,
+            teacherName: profile.displayName || 'Docente',
+            institution: profile.institution || '',
+          });
+          syncedQr = true;
+        } catch {
+          syncedQr = false;
+        }
+      }
+
+      setGradebookSentInfo(
+        syncedQr
+          ? `¡Nota ${newEntry.score.toFixed(1)} guardada en la planilla de ${targetStudent.fullName} (${selectedPeriod}) y actualizada en su boletín QR!`
+          : `¡Nota ${newEntry.score.toFixed(1)} guardada en la planilla de ${targetStudent.fullName} (${selectedPeriod})!`
+      );
+    } catch (err) {
+      setGradebookError(
+        err instanceof Error ? err.message : 'No se pudo enviar la nota a Mis Estudiantes y Notas.'
+      );
+    } finally {
+      setSendingToGradebook(false);
     }
   };
 
@@ -1198,237 +1491,382 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
                 </div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setStudentLabel('');
-                    setMcAnswers({});
-                    setTfAnswers({});
-                    setOpenAnswers({});
-                    setSheetImage(null);
-                    setLatestResult(null);
-                  }}
+                  onClick={handleResetForNextStudent}
                   className="text-xs font-semibold text-slate-600 hover:text-[#0B1F3A] px-3 py-2 rounded-lg bg-slate-100 hover:bg-slate-200 cursor-pointer self-start"
                 >
                   Limpiar para otro estudiante
                 </button>
               </div>
 
-              <div className="grid md:grid-cols-2 gap-4">
+              {/* Step 2: Auto-Grading-First Multi-Page Photo Capture */}
+              <div className="rounded-2xl border border-blue-200 bg-blue-50/40 p-4 sm:p-5 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-[#0B1F3A]">
+                      2. Sube las hojas respondidas y la app califica automáticamente
+                    </h3>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Toma foto a cada hoja respondida del estudiante (hasta {MAX_SHEET_PAGES} hojas por examen). La IA lee las respuestas marcadas y escritas a mano y calcula la nota sola.
+                    </p>
+                  </div>
+                  <span className="text-xs font-mono font-bold text-[#1D63FF] bg-white border border-blue-200 px-3 py-1 rounded-lg self-start sm:self-center shrink-0">
+                    {sheetImages.length} / {MAX_SHEET_PAGES} hojas
+                  </span>
+                </div>
+
+                {/* Optional Student Name */}
                 <div>
-                  <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
-                    Nombre o código del estudiante
+                  <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
+                    Nombre del estudiante{' '}
+                    <span className="font-normal text-slate-500">
+                      (opcional — si lo dejas vacío, la IA intenta leerlo en la hoja)
+                    </span>
                   </label>
                   <input
                     type="text"
                     value={studentLabel}
-                    onChange={(e) => setStudentLabel(e.target.value)}
-                    placeholder="Ej. María Fernanda López · Grado 10A"
+                    onChange={(e) => {
+                      setStudentLabel(e.target.value);
+                      setDetectedNameUsed(false);
+                    }}
+                    placeholder="Ej. María Fernanda López · Grado 10A (o déjalo en blanco)"
                     maxLength={120}
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#1D63FF]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-sm focus:outline-none focus:border-[#1D63FF]"
                   />
                 </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
-                    Foto de hoja de respuestas (opcional · lectura con Gemini IA)
+                {/* Camera + Multi-File Gallery Action Buttons */}
+                <div className="grid sm:grid-cols-2 gap-3">
+                  <label
+                    className={`flex items-center justify-center gap-2.5 px-4 py-3.5 rounded-xl border-2 border-dashed text-xs sm:text-sm font-semibold transition-colors ${
+                      sheetImages.length >= MAX_SHEET_PAGES || processingPhotos
+                        ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                        : 'border-[#1D63FF] bg-white hover:bg-blue-50 text-[#0B1F3A] cursor-pointer'
+                    }`}
+                  >
+                    <Camera className="w-4 h-4 text-[#1D63FF] shrink-0" />
+                    <span>
+                      {sheetImages.length === 0
+                        ? 'Tomar foto de Hoja 1 (Cámara)'
+                        : `Tomar foto de Hoja ${sheetImages.length + 1} (Cámara)`}
+                    </span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      capture="environment"
+                      disabled={sheetImages.length >= MAX_SHEET_PAGES || processingPhotos}
+                      onChange={handleAddSheetPhotos}
+                      className="hidden"
+                    />
                   </label>
-                  <div className="flex items-center gap-2.5">
-                    <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-xs font-semibold text-[#0B1F3A] cursor-pointer">
-                      <FileImage className="w-4 h-4 text-[#1D63FF]" />
-                      {sheetImage ? 'Cambiar foto de hoja' : 'Adjuntar foto de evaluación'}
-                      <input
-                        type="file"
-                        accept="image/*"
-                        capture="environment"
-                        onChange={handleSheetPhotoChange}
-                        className="hidden"
-                      />
-                    </label>
-                    {sheetImage && (
+
+                  <label
+                    className={`flex items-center justify-center gap-2.5 px-4 py-3.5 rounded-xl border-2 border-dashed text-xs sm:text-sm font-semibold transition-colors ${
+                      sheetImages.length >= MAX_SHEET_PAGES || processingPhotos
+                        ? 'border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed'
+                        : 'border-slate-300 bg-white hover:border-[#0891B2] hover:bg-cyan-50/40 text-[#0B1F3A] cursor-pointer'
+                    }`}
+                  >
+                    <FileImage className="w-4 h-4 text-[#0891B2] shrink-0" />
+                    <span>Subir varias hojas desde galería</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      disabled={sheetImages.length >= MAX_SHEET_PAGES || processingPhotos}
+                      onChange={handleAddSheetPhotos}
+                      className="hidden"
+                    />
+                  </label>
+                </div>
+
+                {processingPhotos && (
+                  <div className="flex items-center gap-2 text-xs font-medium text-[#1D63FF]">
+                    <Loader2 className="w-4 h-4 animate-spin" />
+                    Optimizando fotografías para lectura rápida y nítida...
+                  </div>
+                )}
+
+                {/* Uploaded Pages Numbered Grid */}
+                {sheetImages.length > 0 && (
+                  <div className="space-y-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-[#0B1F3A]">
+                        Hojas cargadas en orden de lectura:
+                      </p>
                       <button
                         type="button"
-                        onClick={() => setSheetImage(null)}
-                        className="text-xs text-red-600 hover:underline font-medium cursor-pointer"
+                        onClick={() => setSheetImages([])}
+                        className="text-xs font-medium text-red-600 hover:underline cursor-pointer"
                       >
-                        Quitar foto
+                        Quitar todas
                       </button>
-                    )}
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+                      {sheetImages.map((img, idx) => (
+                        <div
+                          key={img.id}
+                          className="relative rounded-xl border border-slate-200 bg-white overflow-hidden shadow-xs"
+                        >
+                          <div className="relative aspect-[3/4] bg-slate-100">
+                            <img
+                              src={img.previewUrl}
+                              alt={`Hoja ${idx + 1} del examen`}
+                              className="w-full h-full object-cover"
+                            />
+                            <span className="absolute top-1.5 left-1.5 px-2 py-0.5 rounded-md bg-[#0B1F3A]/90 text-white text-[10px] font-bold">
+                              Hoja {idx + 1}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveSheetPhoto(img.id)}
+                              title={`Quitar hoja ${idx + 1}`}
+                              className="absolute top-1.5 right-1.5 w-6 h-6 rounded-md bg-red-600 hover:bg-red-700 text-white flex items-center justify-center cursor-pointer"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                          {sheetImages.length > 1 && (
+                            <div className="flex items-center justify-between px-1.5 py-1 bg-slate-50 border-t border-slate-100">
+                              <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => handleMoveSheetPhoto(idx, -1)}
+                                title="Mover hoja a la izquierda"
+                                className="p-1 rounded text-slate-600 hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowLeft className="w-3 h-3" />
+                              </button>
+                              <span className="text-[10px] font-mono text-slate-500">
+                                {idx + 1}/{sheetImages.length}
+                              </span>
+                              <button
+                                type="button"
+                                disabled={idx === sheetImages.length - 1}
+                                onClick={() => handleMoveSheetPhoto(idx, 1)}
+                                title="Mover hoja a la derecha"
+                                className="p-1 rounded text-slate-600 hover:bg-slate-200 disabled:opacity-30 cursor-pointer"
+                              >
+                                <ArrowRight className="w-3 h-3" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   </div>
+                )}
+
+                {/* Primary Auto-Grade CTA right below photos */}
+                <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-t border-blue-200/70">
+                  <p className="text-xs text-slate-600">
+                    Consume 1 crédito de IA sin importar si subes 1 o hasta {MAX_SHEET_PAGES} hojas del mismo estudiante.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={gradingLoading || processingPhotos}
+                    onClick={() => void handleRunAiGrading()}
+                    className="inline-flex items-center justify-center gap-2 px-6 py-3 rounded-xl bg-[#1D63FF] hover:bg-[#1550D6] disabled:opacity-60 text-white text-sm font-bold shadow-sm transition-colors cursor-pointer shrink-0"
+                  >
+                    {gradingLoading ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="w-4 h-4" />
+                    )}
+                    {gradingLoading
+                      ? `Leyendo y calificando ${sheetImages.length > 0 ? `${sheetImages.length} hoja(s)` : 'examen'}...`
+                      : sheetImages.length > 0
+                        ? `Calificar automáticamente (${sheetImages.length} ${sheetImages.length === 1 ? 'hoja' : 'hojas'})`
+                        : 'Calificar automáticamente con IA'}
+                  </button>
                 </div>
               </div>
 
-              {sheetImage && (
-                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center gap-4">
-                  <img
-                    src={sheetImage.previewUrl}
-                    alt="Vista previa de hoja de examen"
-                    className="w-20 h-20 object-cover rounded-lg border border-slate-200 shrink-0"
-                  />
-                  <div className="text-xs text-slate-600">
-                    <p className="font-semibold text-[#0B1F3A]">Fotografía lista para análisis IA</p>
-                    <p className="mt-0.5">
-                      Gemini leerá las marcas y respuestas manuscritas de esta imagen y las evaluará contra tu
-                      clave oficial.
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {/* Multiple Choice Input Grid */}
-              {activeEvalContent.multipleChoice.length > 0 && (
-                <div className="space-y-3">
-                  <h3 className="text-sm font-bold text-[#0B1F3A]">
-                    Parte I: Respuestas de selección múltiple
-                  </h3>
-                  <div className="grid sm:grid-cols-2 gap-3">
-                    {activeEvalContent.multipleChoice.map((q) => {
-                      const currentVal = mcAnswers[String(q.number)] || '';
-                      return (
-                        <div key={q.number} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
-                          <p className="text-xs font-semibold text-[#0B1F3A]">
-                            {q.number}. {q.question}{' '}
-                            <span className="font-mono text-slate-500">({q.points} pts)</span>
-                          </p>
-                          <div className="flex flex-wrap gap-1.5">
-                            {q.options.map((opt, idx) => {
-                              const letter = ['A', 'B', 'C', 'D', 'E'][idx] || String(idx + 1);
-                              const selected = currentVal === opt;
-                              return (
-                                <button
-                                  key={opt}
-                                  type="button"
-                                  onClick={() =>
-                                    setMcAnswers((prev) => ({
-                                      ...prev,
-                                      [String(q.number)]: selected ? '' : opt,
-                                    }))
-                                  }
-                                  title={opt}
-                                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
-                                    selected
-                                      ? 'bg-[#1D63FF] text-white border-[#1D63FF]'
-                                      : 'bg-white text-[#0B1F3A] border-slate-200 hover:bg-slate-100'
-                                  }`}
-                                >
-                                  {letter}
-                                </button>
-                              );
-                            })}
-                          </div>
-                          {currentVal && (
-                            <p className="text-[11px] text-slate-600 truncate">Marcada: {currentVal}</p>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* True / False Input Grid */}
-              {activeEvalContent.trueFalse.length > 0 && (
-                <div className="space-y-3">
-                  <h3 className="text-sm font-bold text-[#0B1F3A]">Parte II: Verdadero o Falso</h3>
-                  <div className="space-y-2">
-                    {activeEvalContent.trueFalse.map((tf) => {
-                      const val = tfAnswers[String(tf.number)] || '';
-                      return (
-                        <div
-                          key={tf.number}
-                          className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-                        >
-                          <p className="text-xs text-[#0B1F3A] flex-1">
-                            <span className="font-bold">{tf.number}.</span> {tf.statement}{' '}
-                            <span className="font-mono text-slate-500">({tf.points} pts)</span>
-                          </p>
-                          <div className="flex items-center gap-2 shrink-0">
-                            {(['Verdadero', 'Falso'] as const).map((opt) => (
-                              <button
-                                key={opt}
-                                type="button"
-                                onClick={() =>
-                                  setTfAnswers((prev) => ({
-                                    ...prev,
-                                    [String(tf.number)]: val === opt ? '' : opt,
-                                  }))
-                                }
-                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
-                                  val === opt
-                                    ? 'bg-[#1D63FF] text-white border-[#1D63FF]'
-                                    : 'bg-white text-[#0B1F3A] border-slate-200 hover:bg-slate-100'
-                                }`}
-                              >
-                                {opt}
-                              </button>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-              {/* Open Questions Inputs */}
-              {activeEvalContent.openQuestions.length > 0 && (
-                <div className="space-y-3">
-                  <h3 className="text-sm font-bold text-[#0B1F3A]">Parte III: Preguntas abiertas</h3>
-                  <div className="space-y-3">
-                    {activeEvalContent.openQuestions.map((oq) => (
-                      <div key={oq.number} className="space-y-1.5">
-                        <label className="block text-xs font-semibold text-[#0B1F3A]">
-                          {oq.number}. {oq.question}{' '}
-                          <span className="font-mono text-slate-500">({oq.points} pts)</span>
-                        </label>
-                        <textarea
-                          rows={2}
-                          value={openAnswers[String(oq.number)] || ''}
-                          onChange={(e) =>
-                            setOpenAnswers((prev) => ({
-                              ...prev,
-                              [String(oq.number)]: e.target.value,
-                            }))
-                          }
-                          placeholder="Transcribe la respuesta del estudiante o adjunta arriba la foto de su hoja..."
-                          className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#1D63FF]"
-                        />
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="pt-2 flex flex-wrap items-center justify-between gap-3">
-                <p className="text-xs text-slate-500">
-                  Cada calificación asistida consume 1 generación IA y queda guardada únicamente en tu cuenta.
-                </p>
+              {/* Collapsible Manual Input / Override Accordion */}
+              <div className="rounded-xl border border-slate-200 overflow-hidden">
                 <button
                   type="button"
-                  disabled={gradingLoading}
-                  onClick={() => void handleRunAiGrading()}
-                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#1D63FF] hover:bg-[#1550D6] disabled:opacity-60 text-white text-sm font-semibold transition-colors cursor-pointer"
+                  onClick={() => setShowManualInputs((prev) => !prev)}
+                  className="w-full px-4 py-3 bg-slate-50 hover:bg-slate-100 flex items-center justify-between gap-3 text-left transition-colors cursor-pointer"
                 >
-                  {gradingLoading ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
+                  <div>
+                    <p className="text-xs font-bold text-[#0B1F3A]">
+                      ¿Prefieres digitar o corregir respuestas manualmente? (Opcional)
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Si ya subiste las fotos arriba, no necesitas llenar nada aquí: la app lee y califica todas las preguntas por ti.
+                    </p>
+                  </div>
+                  {showManualInputs ? (
+                    <ChevronUp className="w-4 h-4 text-slate-500 shrink-0" />
                   ) : (
-                    <Sparkles className="w-4 h-4" />
+                    <ChevronDown className="w-4 h-4 text-slate-500 shrink-0" />
                   )}
-                  {gradingLoading ? 'Calificando con Gemini IA...' : 'Calificar evaluación con IA'}
                 </button>
+
+                {showManualInputs && (
+                  <div className="p-4 sm:p-5 space-y-6 bg-white border-t border-slate-200">
+                    {/* Multiple Choice Input Grid */}
+                    {activeEvalContent.multipleChoice.length > 0 && (
+                      <div className="space-y-3">
+                        <h3 className="text-sm font-bold text-[#0B1F3A]">
+                          Parte I: Respuestas de selección múltiple
+                        </h3>
+                        <div className="grid sm:grid-cols-2 gap-3">
+                          {activeEvalContent.multipleChoice.map((q) => {
+                            const currentVal = mcAnswers[String(q.number)] || '';
+                            return (
+                              <div key={q.number} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                                <p className="text-xs font-semibold text-[#0B1F3A]">
+                                  {q.number}. {q.question}{' '}
+                                  <span className="font-mono text-slate-500">({q.points} pts)</span>
+                                </p>
+                                <div className="flex flex-wrap gap-1.5">
+                                  {q.options.map((opt, idx) => {
+                                    const letter = ['A', 'B', 'C', 'D', 'E'][idx] || String(idx + 1);
+                                    const selected = currentVal === opt;
+                                    return (
+                                      <button
+                                        key={opt}
+                                        type="button"
+                                        onClick={() =>
+                                          setMcAnswers((prev) => ({
+                                            ...prev,
+                                            [String(q.number)]: selected ? '' : opt,
+                                          }))
+                                        }
+                                        title={opt}
+                                        className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                                          selected
+                                            ? 'bg-[#1D63FF] text-white border-[#1D63FF]'
+                                            : 'bg-white text-[#0B1F3A] border-slate-200 hover:bg-slate-100'
+                                        }`}
+                                      >
+                                        {letter}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                {currentVal && (
+                                  <p className="text-[11px] text-slate-600 truncate">Marcada: {currentVal}</p>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* True / False Input Grid */}
+                    {activeEvalContent.trueFalse.length > 0 && (
+                      <div className="space-y-3">
+                        <h3 className="text-sm font-bold text-[#0B1F3A]">Parte II: Verdadero o Falso</h3>
+                        <div className="space-y-2">
+                          {activeEvalContent.trueFalse.map((tf) => {
+                            const val = tfAnswers[String(tf.number)] || '';
+                            return (
+                              <div
+                                key={tf.number}
+                                className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                              >
+                                <p className="text-xs text-[#0B1F3A] flex-1">
+                                  <span className="font-bold">{tf.number}.</span> {tf.statement}{' '}
+                                  <span className="font-mono text-slate-500">({tf.points} pts)</span>
+                                </p>
+                                <div className="flex items-center gap-2 shrink-0">
+                                  {(['Verdadero', 'Falso'] as const).map((opt) => (
+                                    <button
+                                      key={opt}
+                                      type="button"
+                                      onClick={() =>
+                                        setTfAnswers((prev) => ({
+                                          ...prev,
+                                          [String(tf.number)]: val === opt ? '' : opt,
+                                        }))
+                                      }
+                                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold border cursor-pointer ${
+                                        val === opt
+                                          ? 'bg-[#1D63FF] text-white border-[#1D63FF]'
+                                          : 'bg-white text-[#0B1F3A] border-slate-200 hover:bg-slate-100'
+                                      }`}
+                                    >
+                                      {opt}
+                                    </button>
+                                  ))}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Open Questions Inputs */}
+                    {activeEvalContent.openQuestions.length > 0 && (
+                      <div className="space-y-3">
+                        <h3 className="text-sm font-bold text-[#0B1F3A]">Parte III: Preguntas abiertas</h3>
+                        <div className="space-y-3">
+                          {activeEvalContent.openQuestions.map((oq) => (
+                            <div key={oq.number} className="space-y-1.5">
+                              <label className="block text-xs font-semibold text-[#0B1F3A]">
+                                {oq.number}. {oq.question}{' '}
+                                <span className="font-mono text-slate-500">({oq.points} pts)</span>
+                              </label>
+                              <textarea
+                                rows={2}
+                                value={openAnswers[String(oq.number)] || ''}
+                                onChange={(e) =>
+                                  setOpenAnswers((prev) => ({
+                                    ...prev,
+                                    [String(oq.number)]: e.target.value,
+                                  }))
+                                }
+                                placeholder="Solo si deseas escribir o corregir manualmente esta respuesta..."
+                                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#1D63FF]"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="pt-2 flex justify-end">
+                      <button
+                        type="button"
+                        disabled={gradingLoading || processingPhotos}
+                        onClick={() => void handleRunAiGrading()}
+                        className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1D63FF] hover:bg-[#1550D6] disabled:opacity-60 text-white text-xs font-bold cursor-pointer"
+                      >
+                        {gradingLoading ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-4 h-4" />
+                        )}
+                        {gradingLoading ? 'Calificando...' : 'Calificar con respuestas ingresadas'}
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             </div>
           )}
 
           {/* Latest AI Grading Result Card */}
           {latestResult && (
-            <div className="bg-white rounded-2xl border border-slate-200 p-5 sm:p-6 space-y-5">
+            <div className="bg-white rounded-2xl border-2 border-emerald-200 p-5 sm:p-6 space-y-5 shadow-sm">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
                 <div>
                   <p className="text-xs font-semibold uppercase tracking-wide text-emerald-700">
-                    Resultado guardado en tu historial privado
+                    Calificación completada y guardada en tu historial
                   </p>
                   <h3 className="text-lg font-bold text-[#0B1F3A] mt-0.5">
                     {studentLabel || 'Estudiante'} · {activeEvaluation?.title}
                   </h3>
+                  {detectedNameUsed && (
+                    <p className="text-xs text-[#0891B2] font-medium mt-0.5">
+                      Nombre detectado automáticamente en las hojas del examen.
+                    </p>
+                  )}
                 </div>
                 <div className="flex items-center gap-4">
                   <div className="text-right">
@@ -1444,6 +1882,158 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
                     </p>
                   </div>
                 </div>
+              </div>
+
+              {/* 1-Click Send Grade to "Mis Estudiantes y Notas" */}
+              <div className="p-4 rounded-xl bg-emerald-50/70 border border-emerald-200 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <BookOpenCheck className="w-4 h-4 text-emerald-700 shrink-0" />
+                    <h4 className="text-xs sm:text-sm font-bold text-[#0B1F3A]">
+                      Enviar esta nota a «Mis Estudiantes y Notas» con 1 clic
+                    </h4>
+                  </div>
+                  {autoMatchedStudentId && selectedStudentId === autoMatchedStudentId && (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700">
+                      <UserCheck className="w-3.5 h-3.5" />
+                      Estudiante detectado en tu lista
+                    </span>
+                  )}
+                </div>
+
+                {teacherStudents.length === 0 ? (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-slate-600">
+                    <span>
+                      Aún no has creado cursos o estudiantes en tu planilla. Cuando los registres, podrás pasar las notas desde aquí en un clic.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('estudiantes')}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0B1F3A] text-white font-semibold shrink-0 cursor-pointer self-start sm:self-auto"
+                    >
+                      <UserPlus className="w-3.5 h-3.5" />
+                      Ir a Mis Estudiantes
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid sm:grid-cols-4 gap-2.5">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">Curso</label>
+                        <select
+                          value={selectedCourseId}
+                          onChange={(e) => {
+                            setSelectedCourseId(e.target.value);
+                            setSelectedStudentId('');
+                            setGradebookSentInfo(null);
+                            setGradebookError(null);
+                          }}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:border-[#1D63FF]"
+                        >
+                          <option value="">Todos los cursos</option>
+                          {teacherCourses.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name} ({c.subject})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                          Estudiante
+                        </label>
+                        <select
+                          value={selectedStudentId}
+                          onChange={(e) => {
+                            setSelectedStudentId(e.target.value);
+                            setGradebookSentInfo(null);
+                            setGradebookError(null);
+                          }}
+                          className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:border-[#1D63FF]"
+                        >
+                          <option value="">Selecciona el estudiante...</option>
+                          {studentsInSelectedCourse.map((st) => (
+                            <option key={st.id} value={st.id}>
+                              {st.fullName}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                            Período
+                          </label>
+                          <select
+                            value={selectedPeriod}
+                            onChange={(e) => setSelectedPeriod(e.target.value as AcademicPeriod)}
+                            className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:border-[#1D63FF]"
+                          >
+                            <option value="P1">P1</option>
+                            <option value="P2">P2</option>
+                            <option value="P3">P3</option>
+                            <option value="P4">P4</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                            Peso %
+                          </label>
+                          <input
+                            type="number"
+                            min={0}
+                            max={100}
+                            value={gradeWeight}
+                            onChange={(e) => setGradeWeight(Number(e.target.value))}
+                            className="w-full px-2.5 py-2 rounded-lg border border-slate-200 bg-white text-xs font-mono focus:outline-none focus:border-[#1D63FF]"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={sendingToGradebook || !selectedStudentId}
+                        onClick={() => void handleSendGradeToStudentBook()}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                      >
+                        {sendingToGradebook ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        )}
+                        {sendingToGradebook
+                          ? 'Guardando en planilla...'
+                          : `Guardar nota (${latestResult.gradeScale5.toFixed(1)}) en planilla`}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleResetForNextStudent}
+                        className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#0B1F3A] hover:bg-[#14335D] text-white text-xs font-bold cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5 text-[#06B6D4]" />
+                        Calificar siguiente estudiante
+                      </button>
+                    </div>
+
+                    {gradebookSentInfo && (
+                      <div className="p-2.5 rounded-lg bg-white border border-emerald-300 text-xs font-semibold text-emerald-800 flex items-center gap-2">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                        <span>{gradebookSentInfo}</span>
+                      </div>
+                    )}
+
+                    {gradebookError && (
+                      <div className="p-2.5 rounded-lg bg-red-50 border border-red-200 text-xs font-medium text-red-700">
+                        {gradebookError}
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
 
               <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-700 leading-relaxed">
@@ -1483,6 +2073,18 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
                     </div>
                   ))}
                 </div>
+              </div>
+
+              {/* Bottom Fast Next-Student CTA */}
+              <div className="pt-2 flex justify-end border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={handleResetForNextStudent}
+                  className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#0B1F3A] hover:bg-[#14335D] text-white text-xs font-bold cursor-pointer"
+                >
+                  <Plus className="w-4 h-4 text-[#06B6D4]" />
+                  Calificar siguiente estudiante (mismo QR)
+                </button>
               </div>
             </div>
           )}
