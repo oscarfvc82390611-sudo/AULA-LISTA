@@ -815,12 +815,12 @@ function AulaListaWorkspace() {
       {/* Main Content Shell */}
       <div className="flex-1 flex flex-col lg:pl-64 min-w-0 relative z-10">
         {/* Top Workspace Header */}
-        <header className="al-workspace-header sticky top-0 z-20 h-14 lg:h-16 backdrop-blur-md border-b px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 print:hidden transition-colors duration-300">
-          <div className="flex items-center gap-3 min-w-0">
+        <header className="al-workspace-header sticky top-0 z-20 h-14 lg:h-16 backdrop-blur-md border-b px-3 sm:px-6 lg:px-8 flex items-center justify-between gap-2 sm:gap-3 print:hidden transition-colors duration-300">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 overflow-hidden">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
-              className={`lg:hidden p-2 -ml-1 rounded-xl cursor-pointer transition-colors ${
+              className={`lg:hidden p-1.5 sm:p-2 -ml-1 rounded-xl shrink-0 cursor-pointer transition-colors ${
                 activeTheme.isDark
                   ? 'text-white hover:bg-white/10'
                   : 'text-[#0B1F3A] hover:bg-slate-100'
@@ -829,7 +829,7 @@ function AulaListaWorkspace() {
             >
               <Menu className="w-5 h-5" />
             </button>
-            <div className="lg:hidden">
+            <div className="lg:hidden min-w-0 truncate">
               <AulaListaLogo variant={activeTheme.isDark ? 'light' : 'dark'} size="sm" />
             </div>
             <div className="hidden lg:flex items-center gap-2 text-sm min-w-0">
@@ -846,16 +846,16 @@ function AulaListaWorkspace() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
             <button
               type="button"
               onClick={handleOpenThemePicker}
-              className="al-palette-btn inline-flex items-center gap-2 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer"
+              className="al-palette-btn inline-flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer"
               title="Abrir Paleta de colores (8 estilos ejecutivos)"
             >
               <Palette className="w-3.5 h-3.5 text-[#F0CE7B] shrink-0" />
               <span className="hidden sm:inline">Paleta de colores</span>
-              <span className="sm:hidden">Colores</span>
+              <span className="hidden min-[390px]:inline sm:hidden">Colores</span>
               <span className="hidden md:flex items-center -space-x-1 ml-0.5">
                 {activeTheme.swatches.map((hex, i) => (
                   <span
@@ -870,7 +870,7 @@ function AulaListaWorkspace() {
               <button
                 type="button"
                 onClick={() => navigateTo('admin')}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-2 sm:px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   section === 'admin'
                     ? 'bg-[#0B1F3A] text-[#F2D27A] border border-[#C89B3C]/50'
                     : activeTheme.isDark
@@ -885,7 +885,7 @@ function AulaListaWorkspace() {
             <button
               type="button"
               onClick={() => navigateTo('perfil')}
-              className={`inline-flex items-center gap-2.5 px-2 sm:px-3 py-1.5 rounded-xl transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-2.5 px-1.5 sm:px-3 py-1.5 rounded-xl transition-colors cursor-pointer ${
                 activeTheme.isDark ? 'hover:bg-white/10' : 'hover:bg-slate-100'
               }`}
             >

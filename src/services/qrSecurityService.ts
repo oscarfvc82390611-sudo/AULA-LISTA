@@ -485,21 +485,71 @@ export interface SetupSecretResponse {
   expiresAtMs: number;
 }
 
+async function fetchQrApi(
+  url: string,
+  init: RequestInit,
+  networkErrorMsg: string
+): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch {
+    throw new Error(networkErrorMsg);
+  }
+}
+
+async function readQrApiPayload(
+  res: Response
+): Promise<{ isJson: boolean; data: Record<string, unknown> }> {
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
+  if (!contentType.includes('application/json')) {
+    return { isJson: false, data: {} };
+  }
+  const parsed = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  return { isJson: true, data: parsed && typeof parsed === 'object' ? parsed : {} };
+}
+
+function buildNonJsonErrorMessage(res: Response, fallbackMessage: string): string {
+  if (res.status === 504) {
+    return 'El servidor tardó más de lo esperado en responder. Intenta nuevamente en unos segundos.';
+  }
+  if (res.status === 404 || res.status === 405) {
+    return 'El servicio de seguridad QR no está disponible temporalmente en este servidor (HTTP ' + res.status + '). Actualiza la aplicación e intenta de nuevo.';
+  }
+  if (res.status >= 500) {
+    return 'El servidor de seguridad QR presentó una falla temporal (HTTP ' + res.status + '). Intenta nuevamente en unos momentos.';
+  }
+  return fallbackMessage;
+}
+
 export async function apiSetupQrSecret(
   secret: string,
   secretMode: QrSecretMode
 ): Promise<SetupSecretResponse> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/qr-security/setup', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ secret, secretMode }),
-  });
-  const data = await res.json().catch(() => ({}));
+  const res = await fetchQrApi(
+    '/api/qr-security/setup',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ secret, secretMode }),
+    },
+    'No se pudo conectar con el servidor de AULALISTA. Verifica tu conexión a internet e intenta nuevamente.'
+  );
+  const { isJson, data } = await readQrApiPayload(res);
   if (!res.ok) {
-    throw new Error(data.error || 'No se pudo configurar el PIN o contraseña de seguridad QR.');
+    if (!isJson) {
+      throw new Error(buildNonJsonErrorMessage(res, 'No se pudo configurar el PIN o contraseña de seguridad QR.'));
+    }
+    throw new Error(
+      typeof data.error === 'string' && data.error.trim()
+        ? data.error
+        : 'No se pudo configurar el PIN o contraseña de seguridad QR.'
+    );
   }
-  return data as SetupSecretResponse;
+  if (!isJson || !data.pinHash || !data.pinSalt) {
+    throw new Error('El servidor devolvió una respuesta incompleta al crear tu clave QR. Intenta nuevamente.');
+  }
+  return data as unknown as SetupSecretResponse;
 }
 
 export interface VerifySecretResult {
@@ -518,23 +568,27 @@ export async function apiVerifyQrSecret(
   config: QrSecurityConfig
 ): Promise<VerifySecretResult> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/qr-security/verify', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      secret,
-      storedHash: config.pinHash,
-      storedSalt: config.pinSalt,
-      pinVersion: config.pinVersion,
-      storedFailedAttempts: config.failedAttempts,
-      storedLockedUntilMs: config.lockedUntilMs,
-      maxAttempts: config.maxAttempts,
-      lockoutMinutes: config.lockoutMinutes,
-    }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.ok) {
-    return data as VerifySecretResult;
+  const res = await fetchQrApi(
+    '/api/qr-security/verify',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        secret,
+        storedHash: config.pinHash,
+        storedSalt: config.pinSalt,
+        pinVersion: config.pinVersion,
+        storedFailedAttempts: config.failedAttempts,
+        storedLockedUntilMs: config.lockedUntilMs,
+        maxAttempts: config.maxAttempts,
+        lockoutMinutes: config.lockoutMinutes,
+      }),
+    },
+    'No se pudo conectar con el servidor para validar tu clave QR. Verifica tu conexión a internet.'
+  );
+  const { isJson, data } = await readQrApiPayload(res);
+  if (res.ok && isJson) {
+    return data as unknown as VerifySecretResult;
   }
   return {
     verified: false,
@@ -542,7 +596,11 @@ export async function apiVerifyQrSecret(
     lockedUntilMs: Number(data.lockedUntilMs || 0),
     failedAttempts: Number(data.failedAttempts ?? config.failedAttempts),
     remainingAttempts: typeof data.remainingAttempts === 'number' ? data.remainingAttempts : undefined,
-    error: data.error || 'PIN o contraseña incorrectos.',
+    error: !isJson
+      ? buildNonJsonErrorMessage(res, 'No se pudo verificar tu clave QR en el servidor.')
+      : typeof data.error === 'string' && data.error.trim()
+        ? data.error
+        : 'PIN o contraseña incorrectos.',
   };
 }
 
@@ -556,32 +614,40 @@ export async function apiChangeQrSecret(
   | { ok: false; locked: boolean; lockedUntilMs: number; failedAttempts?: number; error: string }
 > {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/qr-security/change', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      currentSecret,
-      newSecret,
-      newSecretMode,
-      storedHash: config.pinHash,
-      storedSalt: config.pinSalt,
-      currentPinVersion: config.pinVersion,
-      storedFailedAttempts: config.failedAttempts,
-      storedLockedUntilMs: config.lockedUntilMs,
-      maxAttempts: config.maxAttempts,
-      lockoutMinutes: config.lockoutMinutes,
-    }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (res.ok) {
-    return { ok: true, data: data as SetupSecretResponse };
+  const res = await fetchQrApi(
+    '/api/qr-security/change',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        currentSecret,
+        newSecret,
+        newSecretMode,
+        storedHash: config.pinHash,
+        storedSalt: config.pinSalt,
+        currentPinVersion: config.pinVersion,
+        storedFailedAttempts: config.failedAttempts,
+        storedLockedUntilMs: config.lockedUntilMs,
+        maxAttempts: config.maxAttempts,
+        lockoutMinutes: config.lockoutMinutes,
+      }),
+    },
+    'No se pudo conectar con el servidor para cambiar tu clave QR. Verifica tu conexión a internet.'
+  );
+  const { isJson, data } = await readQrApiPayload(res);
+  if (res.ok && isJson) {
+    return { ok: true, data: data as unknown as SetupSecretResponse };
   }
   return {
     ok: false,
     locked: Boolean(data.locked || res.status === 423),
     lockedUntilMs: Number(data.lockedUntilMs || 0),
     failedAttempts: typeof data.failedAttempts === 'number' ? data.failedAttempts : undefined,
-    error: data.error || 'No se pudo cambiar el PIN o contraseña.',
+    error: !isJson
+      ? buildNonJsonErrorMessage(res, 'No se pudo cambiar el PIN o contraseña.')
+      : typeof data.error === 'string' && data.error.trim()
+        ? data.error
+        : 'No se pudo cambiar el PIN o contraseña.',
   };
 }
 
@@ -597,8 +663,8 @@ export async function apiGetQrRecoveryOptions(): Promise<QrRecoveryOptions> {
     method: 'GET',
     headers,
   });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
+  const { isJson, data } = await readQrApiPayload(res);
+  if (!res.ok || !isJson) {
     return { email: '', emailOtpEnabled: false, googleReauthEnabled: true };
   }
   return {
@@ -610,16 +676,24 @@ export async function apiGetQrRecoveryOptions(): Promise<QrRecoveryOptions> {
 
 export async function apiSendQrRecoveryEmailCode(): Promise<{ sent: boolean; expiresInMinutes: number }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/qr-security/send-email-code', {
-    method: 'POST',
-    headers,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
+  const res = await fetchQrApi(
+    '/api/qr-security/send-email-code',
+    {
+      method: 'POST',
+      headers,
+    },
+    'No se pudo conectar con el servidor para enviar el código al correo.'
+  );
+  const { isJson, data } = await readQrApiPayload(res);
+  if (!res.ok || !isJson) {
     const err = new Error(
-      data.error || 'No se pudo enviar el código de recuperación al correo.'
+      !isJson
+        ? buildNonJsonErrorMessage(res, 'No se pudo enviar el código de recuperación al correo.')
+        : typeof data.error === 'string' && data.error.trim()
+          ? data.error
+          : 'No se pudo enviar el código de recuperación al correo.'
     ) as Error & { code?: string };
-    err.code = data.code;
+    err.code = typeof data.code === 'string' ? data.code : undefined;
     throw err;
   }
   return {
@@ -636,23 +710,33 @@ export async function apiResetQrSecret(
 ): Promise<SetupSecretResponse> {
   // Force-refresh Firebase ID token when using Google re-auth so the server sees the fresh auth_time
   const headers = await getAuthHeaders(undefined, !emailOtpCode);
-  const res = await fetch('/api/qr-security/reset', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
-      newSecret,
-      newSecretMode,
-      currentPinVersion,
-      ...(emailOtpCode ? { emailOtpCode: emailOtpCode.trim() } : {}),
-    }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const err = new Error(data.error || 'No se pudo restablecer el PIN.') as Error & { code?: string };
-    err.code = data.code;
+  const res = await fetchQrApi(
+    '/api/qr-security/reset',
+    {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        newSecret,
+        newSecretMode,
+        currentPinVersion,
+        ...(emailOtpCode ? { emailOtpCode: emailOtpCode.trim() } : {}),
+      }),
+    },
+    'No se pudo conectar con el servidor para restablecer tu clave QR. Verifica tu conexión a internet.'
+  );
+  const { isJson, data } = await readQrApiPayload(res);
+  if (!res.ok || !isJson) {
+    const err = new Error(
+      !isJson
+        ? buildNonJsonErrorMessage(res, 'No se pudo restablecer el PIN.')
+        : typeof data.error === 'string' && data.error.trim()
+          ? data.error
+          : 'No se pudo restablecer el PIN.'
+    ) as Error & { code?: string };
+    err.code = typeof data.code === 'string' ? data.code : undefined;
     throw err;
   }
-  return data as SetupSecretResponse;
+  return data as unknown as SetupSecretResponse;
 }
 
 export async function apiRevokeGradingSession(): Promise<void> {

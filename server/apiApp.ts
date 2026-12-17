@@ -5,7 +5,7 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
-import { buildModulePrompt, getSchemaForModule, gradingSchema } from './aiSchemas';
+import { buildModulePrompt, getSchemaForModule, gradingSchema } from './aiSchemas.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -18,6 +18,7 @@ let firestoreDatabaseId = '(default)';
 function loadFirebaseAppletConfig(): void {
   const candidates = [
     path.resolve(__dirname, '../firebase-applet-config.json'),
+    path.resolve(__dirname, '../../firebase-applet-config.json'),
     path.resolve(__dirname, 'firebase-applet-config.json'),
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
   ];
@@ -745,6 +746,28 @@ function verifyGradingSessionMiddleware(req: AuthenticatedRequest, res: Response
 export function createApiApp(): Express {
   const app = express();
   app.set('trust proxy', 1);
+
+  // Normalize Vercel rewrite URLs (/api/index?__path=...) back to /api/<subpath>
+  app.use((req: Request, _res: Response, next: NextFunction) => {
+    try {
+      if (req.url.includes('__path=') || req.url === '/api/index' || req.url.startsWith('/api/index?')) {
+        const urlObj = new URL(req.url, 'http://localhost');
+        const rewrittenPath = urlObj.searchParams.get('__path');
+        urlObj.searchParams.delete('__path');
+        const remainingQuery = urlObj.searchParams.toString();
+        if (rewrittenPath && (urlObj.pathname === '/api/index' || urlObj.pathname === '/api')) {
+          const normalizedSubpath = rewrittenPath.replace(/^\/+/, '');
+          req.url = `/api/${normalizedSubpath}${remainingQuery ? `?${remainingQuery}` : ''}`;
+        } else if (rewrittenPath !== null) {
+          req.url = `${urlObj.pathname}${remainingQuery ? `?${remainingQuery}` : ''}`;
+        }
+      }
+    } catch {
+      // Leave req.url untouched if malformed
+    }
+    next();
+  });
+
   app.use(express.json({ limit: '6mb' }));
 
   // Health endpoint (exposes only boolean readiness, never secrets)
@@ -967,54 +990,64 @@ Directrices:
   // ============================================================
 
   app.post('/api/qr-security/setup', verifyFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
-    const uid = req.user!.uid;
-    const { secret, secretMode } = req.body as { secret?: string; secretMode?: 'pin' | 'password' };
-    const mode: 'pin' | 'password' = secretMode === 'password' ? 'password' : 'pin';
-    const cleanSecret = String(secret || '').trim();
-    const validationErr = validateTeacherSecretFormat(cleanSecret, mode);
-    if (validationErr) {
-      res.status(400).json({ error: validationErr });
-      return;
+    try {
+      const uid = req.user!.uid;
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+        secret?: string;
+        secretMode?: 'pin' | 'password';
+      };
+      const { secret, secretMode } = body;
+      const mode: 'pin' | 'password' = secretMode === 'password' ? 'password' : 'pin';
+      const cleanSecret = String(secret || '').trim();
+      const validationErr = validateTeacherSecretFormat(cleanSecret, mode);
+      if (validationErr) {
+        res.status(400).json({ error: validationErr });
+        return;
+      }
+
+      const { pinHash, pinSalt } = hashTeacherSecret(cleanSecret);
+      const state = getOrCreateSecurityState(uid);
+      state.failedAttempts = 0;
+      state.lockedUntilMs = 0;
+      state.minValidPinVersion = 1;
+
+      const { token, expiresAtMs } = signGradingSessionToken(uid, 1);
+      res.json({
+        pinHash,
+        pinSalt,
+        secretMode: mode,
+        pinVersion: 1,
+        gradingSessionToken: token,
+        expiresAtMs,
+      });
+    } catch (err) {
+      console.error('Error in /api/qr-security/setup:', err);
+      res.status(500).json({ error: 'Error interno al configurar la clave de seguridad QR. Intenta nuevamente.' });
     }
-
-    const { pinHash, pinSalt } = hashTeacherSecret(cleanSecret);
-    const state = getOrCreateSecurityState(uid);
-    state.failedAttempts = 0;
-    state.lockedUntilMs = 0;
-    state.minValidPinVersion = 1;
-
-    const { token, expiresAtMs } = signGradingSessionToken(uid, 1);
-    res.json({
-      pinHash,
-      pinSalt,
-      secretMode: mode,
-      pinVersion: 1,
-      gradingSessionToken: token,
-      expiresAtMs,
-    });
   });
 
   app.post('/api/qr-security/verify', verifyFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
-    const uid = req.user!.uid;
-    const {
-      secret,
-      storedHash,
-      storedSalt,
-      pinVersion,
-      storedFailedAttempts,
-      storedLockedUntilMs,
-      maxAttempts,
-      lockoutMinutes,
-    } = req.body as {
-      secret?: string;
-      storedHash?: string;
-      storedSalt?: string;
-      pinVersion?: number;
-      storedFailedAttempts?: number;
-      storedLockedUntilMs?: number;
-      maxAttempts?: number;
-      lockoutMinutes?: number;
-    };
+    try {
+      const uid = req.user!.uid;
+      const {
+        secret,
+        storedHash,
+        storedSalt,
+        pinVersion,
+        storedFailedAttempts,
+        storedLockedUntilMs,
+        maxAttempts,
+        lockoutMinutes,
+      } = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+        secret?: string;
+        storedHash?: string;
+        storedSalt?: string;
+        pinVersion?: number;
+        storedFailedAttempts?: number;
+        storedLockedUntilMs?: number;
+        maxAttempts?: number;
+        lockoutMinutes?: number;
+      };
 
     const now = Date.now();
     const state = getOrCreateSecurityState(uid);
@@ -1094,33 +1127,44 @@ Directrices:
       gradingSessionToken: token,
       expiresAtMs,
     });
+    } catch (err) {
+      console.error('Error in /api/qr-security/verify:', err);
+      res.status(500).json({
+        verified: false,
+        locked: false,
+        lockedUntilMs: 0,
+        failedAttempts: 0,
+        error: 'Error interno al verificar la clave de seguridad QR. Intenta nuevamente.',
+      });
+    }
   });
 
   app.post('/api/qr-security/change', verifyFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
-    const uid = req.user!.uid;
-    const {
-      currentSecret,
-      newSecret,
-      newSecretMode,
-      storedHash,
-      storedSalt,
-      currentPinVersion,
-      storedFailedAttempts,
-      storedLockedUntilMs,
-      maxAttempts,
-      lockoutMinutes,
-    } = req.body as {
-      currentSecret?: string;
-      newSecret?: string;
-      newSecretMode?: 'pin' | 'password';
-      storedHash?: string;
-      storedSalt?: string;
-      currentPinVersion?: number;
-      storedFailedAttempts?: number;
-      storedLockedUntilMs?: number;
-      maxAttempts?: number;
-      lockoutMinutes?: number;
-    };
+    try {
+      const uid = req.user!.uid;
+      const {
+        currentSecret,
+        newSecret,
+        newSecretMode,
+        storedHash,
+        storedSalt,
+        currentPinVersion,
+        storedFailedAttempts,
+        storedLockedUntilMs,
+        maxAttempts,
+        lockoutMinutes,
+      } = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+        currentSecret?: string;
+        newSecret?: string;
+        newSecretMode?: 'pin' | 'password';
+        storedHash?: string;
+        storedSalt?: string;
+        currentPinVersion?: number;
+        storedFailedAttempts?: number;
+        storedLockedUntilMs?: number;
+        maxAttempts?: number;
+        lockoutMinutes?: number;
+      };
 
     const now = Date.now();
     const state = getOrCreateSecurityState(uid);
@@ -1181,6 +1225,14 @@ Directrices:
       gradingSessionToken: token,
       expiresAtMs,
     });
+    } catch (err) {
+      console.error('Error in /api/qr-security/change:', err);
+      res.status(500).json({
+        locked: false,
+        lockedUntilMs: 0,
+        error: 'Error interno al actualizar la clave de seguridad QR. Intenta nuevamente.',
+      });
+    }
   });
 
   interface QrRecoveryOtpRecord {
@@ -1311,16 +1363,19 @@ Directrices:
   });
 
   app.post('/api/qr-security/reset', verifyFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
-    const uid = req.user!.uid;
-    const authTimeSec = req.user!.authTimeSec;
-    const nowSec = Math.floor(Date.now() / 1000);
+    try {
+      const uid = req.user!.uid;
+      const authTimeSec = req.user!.authTimeSec;
+      const nowSec = Math.floor(Date.now() / 1000);
 
-    const { newSecret, newSecretMode, currentPinVersion, emailOtpCode } = req.body as {
-      newSecret?: string;
-      newSecretMode?: 'pin' | 'password';
-      currentPinVersion?: number;
-      emailOtpCode?: string;
-    };
+      const { newSecret, newSecretMode, currentPinVersion, emailOtpCode } = (
+        req.body && typeof req.body === 'object' ? req.body : {}
+      ) as {
+        newSecret?: string;
+        newSecretMode?: 'pin' | 'password';
+        currentPinVersion?: number;
+        emailOtpCode?: string;
+      };
 
     const cleanOtp = String(emailOtpCode || '').trim();
     let authorized = false;
@@ -1391,6 +1446,10 @@ Directrices:
       gradingSessionToken: token,
       expiresAtMs,
     });
+    } catch (err) {
+      console.error('Error in /api/qr-security/reset:', err);
+      res.status(500).json({ error: 'Error interno al restablecer la clave de seguridad QR. Intenta nuevamente.' });
+    }
   });
 
   app.post('/api/qr-security/revoke-session', verifyFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
@@ -1770,6 +1829,34 @@ REGLAS DE CALIFICACIÓN:
       }
     }
   );
+
+  // Guaranteed JSON 404 for unknown /api/* routes (never leak HTML pages to fetch clients)
+  app.use('/api', (_req: Request, res: Response) => {
+    res.status(404).json({ error: 'Ruta de servicio API no encontrada en este servidor.' });
+  });
+
+  // Global Express JSON error handler for /api/* routes (e.g. malformed JSON body or unexpected runtime errors)
+  app.use((err: unknown, req: Request, res: Response, next: NextFunction) => {
+    if (!req.path.startsWith('/api')) {
+      next(err);
+      return;
+    }
+    console.error('Unhandled Express API error:', err);
+    if (res.headersSent) {
+      next(err);
+      return;
+    }
+    const status =
+      typeof err === 'object' && err !== null && 'status' in err && typeof (err as { status?: unknown }).status === 'number'
+        ? (err as { status: number }).status
+        : 500;
+    res.status(status).json({
+      error:
+        status === 400
+          ? 'Solicitud JSON inválida enviada al servidor.'
+          : 'Ocurrió un error interno en el servidor de AULALISTA. Intenta nuevamente.',
+    });
+  });
 
   return app;
 }
