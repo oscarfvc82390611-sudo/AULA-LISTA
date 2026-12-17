@@ -1060,7 +1060,11 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
 
         <QrSecuritySettingsCard
           uid={profile.uid}
+          userEmail={profile.email}
+          userPhone={profile.phone}
+          userName={profile.displayName}
           compact
+          onPhoneUpdated={onProfileRefresh}
           onConfigUpdated={(savedCfg, session) => {
             setQrConfig(savedCfg);
             if (session) {
@@ -1182,30 +1186,43 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
             </form>
           )}
 
-          <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+          <div className="pt-4 border-t border-slate-100 space-y-2.5">
             <button
               type="button"
               onClick={() => setShowForgotReset((v) => !v)}
-              className="text-[#1D63FF] hover:underline font-semibold text-left cursor-pointer"
+              className={`w-full py-2.5 px-4 rounded-xl border text-xs sm:text-sm font-semibold flex items-center justify-center gap-2 transition-colors cursor-pointer ${
+                showForgotReset
+                  ? 'bg-slate-100 border-slate-300 text-[#0B1F3A]'
+                  : 'bg-blue-50 border-blue-200 text-[#1D63FF] hover:bg-blue-100'
+              }`}
             >
+              <RefreshCw className="w-4 h-4" />
               {showForgotReset
-                ? 'Ocultar restablecimiento de PIN'
-                : '¿Olvidaste tu PIN? Restablecer con Google'}
+                ? 'Ocultar recuperación de contraseña QR'
+                : 'Olvidé mi contraseña o PIN QR (Recuperar acceso)'}
             </button>
-            <button
-              type="button"
-              onClick={() => onNavigate('perfil')}
-              className="text-slate-500 hover:text-[#0B1F3A] text-left cursor-pointer"
-            >
-              Ir a Seguridad QR en Mi Perfil
-            </button>
+
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={() => onNavigate('perfil')}
+                className="text-xs text-slate-500 hover:text-[#0B1F3A] hover:underline cursor-pointer"
+              >
+                Ir a Seguridad QR y Celular en Mi Perfil
+              </button>
+            </div>
           </div>
         </div>
 
         {showForgotReset && (
           <QrSecuritySettingsCard
             uid={profile.uid}
+            userEmail={profile.email}
+            userPhone={profile.phone}
+            userName={profile.displayName}
             compact
+            initialAction="reset"
+            onPhoneUpdated={onProfileRefresh}
             onConfigUpdated={(updatedCfg, session) => {
               setQrConfig(updatedCfg);
               setShowForgotReset(false);

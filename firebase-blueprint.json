@@ -10,6 +10,7 @@
         "displayName": { "type": "string", "minLength": 1, "maxLength": 120 },
         "institution": { "type": "string", "maxLength": 160 },
         "defaultLevel": { "type": "string", "maxLength": 80 },
+        "phone": { "type": "string", "maxLength": 30, "pattern": "^(|[0-9+()\\-\\s]{7,30})$", "description": "Optional teacher mobile or WhatsApp number for account contact and recovery." },
         "customSubjects": { "type": "array", "description": "Up to 30 custom subjects created by the teacher." },
         "role": { "type": "string", "enum": ["teacher", "admin"] },
         "licenseStatus": { "type": "string", "enum": ["trial", "lifetime", "revoked"] },

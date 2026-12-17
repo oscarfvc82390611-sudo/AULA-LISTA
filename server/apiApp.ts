@@ -1183,25 +1183,189 @@ Directrices:
     });
   });
 
+  interface QrRecoveryOtpRecord {
+    codeHash: string;
+    salt: string;
+    expiresAtMs: number;
+    attempts: number;
+    lastSentMs: number;
+  }
+
+  const qrRecoveryOtpStore = new Map<string, QrRecoveryOtpRecord>();
+  const OTP_TTL_MS = 10 * 60 * 1000;
+  const OTP_COOLDOWN_MS = 60 * 1000;
+  const OTP_MAX_ATTEMPTS = 5;
+
+  function hashRecoveryOtp(code: string, salt: string): string {
+    return crypto.createHmac('sha256', salt).update(code).digest('hex');
+  }
+
+  function verifyRecoveryOtpHash(code: string, salt: string, expectedHex: string): boolean {
+    const candidateHex = hashRecoveryOtp(code, salt);
+    const a = Buffer.from(candidateHex, 'hex');
+    const b = Buffer.from(expectedHex, 'hex');
+    if (a.length !== b.length) return false;
+    return crypto.timingSafeEqual(a, b);
+  }
+
+  app.get('/api/qr-security/recovery-options', verifyFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
+    const resendKey = process.env.RESEND_API_KEY?.trim() || '';
+    res.json({
+      email: req.user!.email || '',
+      emailOtpEnabled: Boolean(resendKey),
+      googleReauthEnabled: true,
+    });
+  });
+
+  app.post('/api/qr-security/send-email-code', verifyFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    const uid = req.user!.uid;
+    const email = (req.user!.email || '').trim();
+    const resendKey = process.env.RESEND_API_KEY?.trim() || '';
+
+    if (!resendKey) {
+      res.status(503).json({
+        code: 'EMAIL_NOT_CONFIGURED',
+        error:
+          'El envío automático de códigos por correo aún no está activado en el servidor. Puedes restablecer tu clave ahora mismo con la verificación directa de tu cuenta de Google.',
+      });
+      return;
+    }
+
+    if (!email) {
+      res.status(400).json({ error: 'Tu cuenta no tiene un correo verificado registrado.' });
+      return;
+    }
+
+    const now = Date.now();
+    const existing = qrRecoveryOtpStore.get(uid);
+    if (existing && now - existing.lastSentMs < OTP_COOLDOWN_MS) {
+      const waitSec = Math.ceil((OTP_COOLDOWN_MS - (now - existing.lastSentMs)) / 1000);
+      res.status(429).json({
+        error: `Ya enviamos un código recientemente. Espera ${waitSec} segundos antes de solicitar otro.`,
+      });
+      return;
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    const salt = crypto.randomBytes(16).toString('hex');
+    const codeHash = hashRecoveryOtp(code, salt);
+    const fromEmail = process.env.RECOVERY_FROM_EMAIL?.trim() || 'AULALISTA <onboarding@resend.dev>';
+
+    try {
+      const emailResp = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: fromEmail,
+          to: [email],
+          subject: 'Código de recuperación para tu Calificador QR — AULALISTA',
+          html: `
+            <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
+              <h2 style="color: #0B1F3A; margin: 0 0 12px;">AULALISTA · Recuperación de clave QR</h2>
+              <p style="color: #334155; font-size: 14px; line-height: 1.5;">
+                Recibimos una solicitud para restablecer el PIN o contraseña de tu Calificador IA. Ingresa el siguiente código de verificación en la aplicación:
+              </p>
+              <div style="background: #0B1F3A; color: #06B6D4; font-size: 28px; font-weight: bold; letter-spacing: 6px; text-align: center; padding: 16px; border-radius: 10px; margin: 20px 0;">
+                ${code}
+              </div>
+              <p style="color: #64748b; font-size: 12px;">
+                Este código vence en 10 minutos y es de un solo uso. Si no solicitaste este cambio, puedes ignorar este mensaje.
+              </p>
+            </div>
+          `,
+          text: `AULALISTA - Tu código para restablecer la contraseña/PIN del Calificador QR es: ${code}. Válido por 10 minutos.`,
+        }),
+      });
+
+      if (!emailResp.ok) {
+        console.error('Resend API error:', emailResp.status);
+        res.status(502).json({
+          error:
+            'No se pudo enviar el correo de verificación en este momento. Puedes usar la opción inmediata de verificación con Google.',
+        });
+        return;
+      }
+
+      qrRecoveryOtpStore.set(uid, {
+        codeHash,
+        salt,
+        expiresAtMs: now + OTP_TTL_MS,
+        attempts: 0,
+        lastSentMs: now,
+      });
+
+      res.json({
+        sent: true,
+        expiresInMinutes: 10,
+      });
+    } catch (err) {
+      console.error('Error sending recovery email code:', err);
+      res.status(502).json({
+        error:
+          'Error de conexión al enviar el correo. Puedes usar la opción inmediata de verificación con Google.',
+      });
+    }
+  });
+
   app.post('/api/qr-security/reset', verifyFirebaseAuth, (req: AuthenticatedRequest, res: Response) => {
     const uid = req.user!.uid;
     const authTimeSec = req.user!.authTimeSec;
     const nowSec = Math.floor(Date.now() / 1000);
 
-    if (!authTimeSec || nowSec - authTimeSec > 300) {
-      res.status(403).json({
-        code: 'REAUTH_REQUIRED',
-        error:
-          'Por seguridad, debes volver a confirmar tu identidad con Google (reautenticación reciente) antes de restablecer tu PIN.',
-      });
-      return;
-    }
-
-    const { newSecret, newSecretMode, currentPinVersion } = req.body as {
+    const { newSecret, newSecretMode, currentPinVersion, emailOtpCode } = req.body as {
       newSecret?: string;
       newSecretMode?: 'pin' | 'password';
       currentPinVersion?: number;
+      emailOtpCode?: string;
     };
+
+    const cleanOtp = String(emailOtpCode || '').trim();
+    let authorized = false;
+
+    if (cleanOtp) {
+      const record = qrRecoveryOtpStore.get(uid);
+      if (!record || Date.now() > record.expiresAtMs) {
+        qrRecoveryOtpStore.delete(uid);
+        res.status(403).json({
+          code: 'OTP_EXPIRED',
+          error: 'El código de correo venció o no existe. Solicita uno nuevo o verifica con Google.',
+        });
+        return;
+      }
+      if (record.attempts >= OTP_MAX_ATTEMPTS) {
+        qrRecoveryOtpStore.delete(uid);
+        res.status(403).json({
+          code: 'OTP_EXPIRED',
+          error: 'Demasiados intentos incorrectos con el código. Solicita uno nuevo o verifica con Google.',
+        });
+        return;
+      }
+      if (!/^\d{6}$/.test(cleanOtp) || !verifyRecoveryOtpHash(cleanOtp, record.salt, record.codeHash)) {
+        record.attempts += 1;
+        res.status(403).json({
+          code: 'OTP_INVALID',
+          error: `Código incorrecto. Te quedan ${Math.max(0, OTP_MAX_ATTEMPTS - record.attempts)} intentos.`,
+        });
+        return;
+      }
+      // Valid single-use email OTP -> consume immediately
+      qrRecoveryOtpStore.delete(uid);
+      authorized = true;
+    } else if (authTimeSec && nowSec - authTimeSec <= 300) {
+      authorized = true;
+    }
+
+    if (!authorized) {
+      res.status(403).json({
+        code: 'REAUTH_REQUIRED',
+        error:
+          'Por seguridad, debes confirmar tu identidad con Google (reautenticación reciente) o ingresar el código enviado a tu correo antes de crear una nueva clave.',
+      });
+      return;
+    }
 
     const mode: 'pin' | 'password' = newSecretMode === 'password' ? 'password' : 'pin';
     const cleanNew = String(newSecret || '').trim();

@@ -585,13 +585,57 @@ export async function apiChangeQrSecret(
   };
 }
 
+export interface QrRecoveryOptions {
+  email: string;
+  emailOtpEnabled: boolean;
+  googleReauthEnabled: boolean;
+}
+
+export async function apiGetQrRecoveryOptions(): Promise<QrRecoveryOptions> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/qr-security/recovery-options', {
+    method: 'GET',
+    headers,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    return { email: '', emailOtpEnabled: false, googleReauthEnabled: true };
+  }
+  return {
+    email: String(data.email || ''),
+    emailOtpEnabled: Boolean(data.emailOtpEnabled),
+    googleReauthEnabled: data.googleReauthEnabled !== false,
+  };
+}
+
+export async function apiSendQrRecoveryEmailCode(): Promise<{ sent: boolean; expiresInMinutes: number }> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/qr-security/send-email-code', {
+    method: 'POST',
+    headers,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(
+      data.error || 'No se pudo enviar el código de recuperación al correo.'
+    ) as Error & { code?: string };
+    err.code = data.code;
+    throw err;
+  }
+  return {
+    sent: Boolean(data.sent),
+    expiresInMinutes: Number(data.expiresInMinutes || 10),
+  };
+}
+
 export async function apiResetQrSecret(
   newSecret: string,
   newSecretMode: QrSecretMode,
-  currentPinVersion: number
+  currentPinVersion: number,
+  emailOtpCode?: string
 ): Promise<SetupSecretResponse> {
-  // Force-refresh Firebase ID token so the server sees the fresh auth_time from Google re-auth
-  const headers = await getAuthHeaders(undefined, true);
+  // Force-refresh Firebase ID token when using Google re-auth so the server sees the fresh auth_time
+  const headers = await getAuthHeaders(undefined, !emailOtpCode);
   const res = await fetch('/api/qr-security/reset', {
     method: 'POST',
     headers,
@@ -599,6 +643,7 @@ export async function apiResetQrSecret(
       newSecret,
       newSecretMode,
       currentPinVersion,
+      ...(emailOtpCode ? { emailOtpCode: emailOtpCode.trim() } : {}),
     }),
   });
   const data = await res.json().catch(() => ({}));

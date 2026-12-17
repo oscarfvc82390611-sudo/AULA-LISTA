@@ -64,7 +64,7 @@ service cloud.firestore {
           'aiMonthlyLimit', 'aiBonusCredits', 'aiUsedCount', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'email', 'displayName', 'institution', 'defaultLevel',
+          'uid', 'email', 'displayName', 'institution', 'defaultLevel', 'phone',
           'customSubjects', 'role', 'licenseStatus', 'licenseCode', 'lastPackCode',
           'aiMonthlyLimit', 'aiBonusCredits', 'aiUsedCount', 'usageCycleKey',
           'preferredTheme', 'activeDeviceId', 'activeDeviceLabel', 'deviceSwitchCount',
@@ -76,6 +76,7 @@ service cloud.firestore {
         && isValidString(data.displayName, 1, 120)
         && isValidString(data.institution, 0, 160)
         && isValidString(data.defaultLevel, 1, 80)
+        && (!('phone' in data) || (isValidString(data.phone, 0, 30) && data.phone.matches('^(|[0-9+()\\-\\s]{7,30})$')))
         && isValidCustomSubjects(data.customSubjects)
         && data.role in ['teacher', 'admin']
         && data.licenseStatus in ['trial', 'lifetime', 'revoked']
@@ -313,10 +314,10 @@ service cloud.firestore {
             'aiUsedCount', 'usageCycleKey', 'activeDeviceId', 'activeDeviceLabel',
             'deviceSwitchCount', 'trialUnlocked', 'trialTokenUsed', 'updatedAt'
           ]))
-          // Tier 2A: Teacher updates profile preferences, visual theme, and custom subjects
+          // Tier 2A: Teacher updates profile preferences, phone/WhatsApp, visual theme, and custom subjects
           || (isOwner(userId)
               && incoming().diff(existing()).affectedKeys().hasOnly([
-                'displayName', 'institution', 'defaultLevel', 'customSubjects', 'preferredTheme', 'updatedAt'
+                'displayName', 'institution', 'defaultLevel', 'phone', 'customSubjects', 'preferredTheme', 'updatedAt'
               ]))
           // Tier 2B: Teacher increments AI usage counter by 1 within quota
           || (isOwner(userId)

@@ -212,6 +212,7 @@ export interface UserProfile {
   displayName: string;
   institution: string;
   defaultLevel: string;
+  phone?: string;
   customSubjects: string[];
   role: 'teacher' | 'admin';
   licenseStatus: LicenseStatus;

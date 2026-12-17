@@ -52,6 +52,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const [displayName, setDisplayName] = useState(profile.displayName);
   const [institution, setInstitution] = useState(profile.institution);
   const [defaultLevel, setDefaultLevel] = useState(profile.defaultLevel);
+  const [phone, setPhone] = useState(profile.phone || '');
   const [customSubjects, setCustomSubjects] = useState<string[]>(profile.customSubjects || []);
   const [newSubject, setNewSubject] = useState('');
   const [editingSubjectIndex, setEditingSubjectIndex] = useState<number | null>(null);
@@ -103,10 +104,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         displayName,
         institution,
         defaultLevel,
+        phone,
         customSubjects,
       });
       await onProfileRefresh();
-      setProfileNotice('Perfil y asignaturas personalizadas guardados correctamente.');
+      setProfileNotice('Perfil, celular/WhatsApp y asignaturas personalizadas guardados correctamente.');
     } catch (err) {
       setProfileError(err instanceof Error ? err.message : 'No fue posible actualizar tu perfil.');
     } finally {
@@ -339,7 +341,13 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
       </section>
 
       {/* Private Per-Teacher QR Security Configuration */}
-      <QrSecuritySettingsCard uid={profile.uid} />
+      <QrSecuritySettingsCard
+        uid={profile.uid}
+        userEmail={profile.email}
+        userPhone={profile.phone}
+        userName={profile.displayName}
+        onPhoneUpdated={onProfileRefresh}
+      />
 
       {/* Teacher Preferences & Custom Subjects */}
       <form
@@ -355,7 +363,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           <div>
             <label htmlFor="prof-name" className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
               Nombre del docente
@@ -367,6 +375,22 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               maxLength={120}
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
+              className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
+            />
+          </div>
+
+          <div>
+            <label htmlFor="prof-phone" className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+              Celular / WhatsApp del docente{' '}
+              <span className="font-normal text-slate-500">(para recuperación y soporte)</span>
+            </label>
+            <input
+              id="prof-phone"
+              type="tel"
+              maxLength={30}
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="Ej: +57 310 570 5568"
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#F7F9FC] border border-slate-300 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#1D63FF]"
             />
           </div>

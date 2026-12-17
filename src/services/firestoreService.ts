@@ -458,12 +458,22 @@ export async function activateOfficialTrialLink(
   }
 }
 
+export function sanitizeTeacherPhone(raw?: string): string {
+  const cleaned = String(raw || '')
+    .replace(/[^0-9+()\-\s]/g, '')
+    .trim()
+    .slice(0, 30);
+  if (!cleaned) return '';
+  return cleaned.length >= 7 ? cleaned : '';
+}
+
 export async function updateUserPreferences(
   uid: string,
   updates: {
     displayName: string;
     institution: string;
     defaultLevel: string;
+    phone?: string;
     customSubjects: string[];
   }
 ): Promise<void> {
@@ -477,13 +487,43 @@ export async function updateUserPreferences(
       )
     ).slice(0, 30);
 
+    const rawPhone = String(updates.phone ?? '').trim();
+    if (rawPhone) {
+      const sanitized = sanitizeTeacherPhone(rawPhone);
+      if (!sanitized) {
+        throw new Error('Ingresa un número de celular/WhatsApp válido (mínimo 7 dígitos, ej: +57 310 570 5568).');
+      }
+    }
+
     await updateDoc(doc(db, 'users', uid), {
       displayName: updates.displayName.trim().slice(0, 120) || 'Docente',
       institution: updates.institution.trim().slice(0, 160),
       defaultLevel: updates.defaultLevel.trim().slice(0, 80) || 'Secundaria',
+      phone: sanitizeTeacherPhone(updates.phone),
       customSubjects: cleanSubjects,
       updatedAt: serverTimestamp(),
     });
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('número de celular')) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function saveUserPhone(uid: string, rawPhone: string): Promise<string> {
+  const path = `users/${uid}`;
+  const trimmed = String(rawPhone || '').trim();
+  const sanitized = sanitizeTeacherPhone(trimmed);
+  if (trimmed && !sanitized) {
+    throw new Error('Ingresa un número de celular/WhatsApp válido (mínimo 7 dígitos, ej: +57 310 570 5568).');
+  }
+  try {
+    await updateDoc(doc(db, 'users', uid), {
+      phone: sanitized,
+      updatedAt: serverTimestamp(),
+    });
+    return sanitized;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

@@ -7,14 +7,21 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  Mail,
+  MessageCircle,
+  Phone,
   RefreshCw,
   ShieldCheck,
   SlidersHorizontal,
 } from 'lucide-react';
+import { buildWhatsAppLink } from '../constants/education';
 import { reauthenticateWithGoogle } from '../lib/firebase';
+import { saveUserPhone } from '../services/firestoreService';
 import {
   apiChangeQrSecret,
+  apiGetQrRecoveryOptions,
   apiResetQrSecret,
+  apiSendQrRecoveryEmailCode,
   apiSetupQrSecret,
   getQrSecurityConfig,
   listQrAuditLogs,
@@ -29,7 +36,12 @@ import type { QrAuditLog, QrSecretMode, QrSecurityConfig } from '../types';
 
 interface QrSecuritySettingsCardProps {
   uid: string;
+  userEmail?: string;
+  userPhone?: string;
+  userName?: string;
   compact?: boolean;
+  initialAction?: 'none' | 'change' | 'reset' | 'policy';
+  onPhoneUpdated?: () => Promise<void>;
   onConfigUpdated?: (config: QrSecurityConfig, session?: GradingSessionState) => void;
 }
 
@@ -49,12 +61,26 @@ const AUDIT_LABELS: Record<string, string> = {
 
 export const QrSecuritySettingsCard: React.FC<QrSecuritySettingsCardProps> = ({
   uid,
+  userEmail = '',
+  userPhone = '',
+  userName = '',
   compact = false,
+  initialAction = 'none',
+  onPhoneUpdated,
   onConfigUpdated,
 }) => {
   const [config, setConfig] = useState<QrSecurityConfig | null>(null);
   const [loading, setLoading] = useState(true);
   const [recentLogs, setRecentLogs] = useState<QrAuditLog[]>([]);
+
+  // Teacher recovery phone (WhatsApp / Celular)
+  const [phoneInput, setPhoneInput] = useState(userPhone);
+  const [savingPhone, setSavingPhone] = useState(false);
+  const [phoneNotice, setPhoneNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPhoneInput(userPhone || '');
+  }, [userPhone]);
 
   // Initial setup form
   const [setupMode, setSetupMode] = useState<QrSecretMode>('pin');
@@ -65,7 +91,11 @@ export const QrSecuritySettingsCard: React.FC<QrSecuritySettingsCardProps> = ({
   const [showSetupSecret, setShowSetupSecret] = useState(false);
 
   // Manage mode tabs when already configured
-  const [activeAction, setActiveAction] = useState<'none' | 'change' | 'reset' | 'policy'>('none');
+  const [activeAction, setActiveAction] = useState<'none' | 'change' | 'reset' | 'policy'>(initialAction);
+
+  useEffect(() => {
+    setActiveAction(initialAction);
+  }, [initialAction]);
 
   // Change PIN form
   const [currentSecret, setCurrentSecret] = useState('');
@@ -74,12 +104,17 @@ export const QrSecuritySettingsCard: React.FC<QrSecuritySettingsCardProps> = ({
   const [newMode, setNewMode] = useState<QrSecretMode>('pin');
   const [showChangeSecrets, setShowChangeSecrets] = useState(false);
 
-  // Reset PIN via Google re-auth form
+  // Reset PIN via Google re-auth or 6-digit email OTP form
   const [resetMode, setResetMode] = useState<QrSecretMode>('pin');
   const [resetSecret, setResetSecret] = useState('');
   const [resetConfirm, setResetConfirm] = useState('');
+  const [showResetSecrets, setShowResetSecrets] = useState(false);
   const [reauthVerified, setReauthVerified] = useState(false);
   const [reauthing, setReauthing] = useState(false);
+  const [emailOtpEnabled, setEmailOtpEnabled] = useState(false);
+  const [sendingEmailCode, setSendingEmailCode] = useState(false);
+  const [emailCodeSent, setEmailCodeSent] = useState(false);
+  const [emailOtpInput, setEmailOtpInput] = useState('');
 
   // Policy form
   const [policyMaxAttempts, setPolicyMaxAttempts] = useState(5);
@@ -91,11 +126,17 @@ export const QrSecuritySettingsCard: React.FC<QrSecuritySettingsCardProps> = ({
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [cfg, logs] = await Promise.all([
+      const [cfg, logs, recoveryOpts] = await Promise.all([
         getQrSecurityConfig(uid),
         compact ? Promise.resolve([]) : listQrAuditLogs(uid).catch(() => []),
+        apiGetQrRecoveryOptions().catch(() => ({
+          email: userEmail,
+          emailOtpEnabled: false,
+          googleReauthEnabled: true,
+        })),
       ]);
       setConfig(cfg);
+      setEmailOtpEnabled(recoveryOpts.emailOtpEnabled);
       if (cfg) {
         setPolicyMaxAttempts(cfg.maxAttempts);
         setPolicyLockoutMinutes(cfg.lockoutMinutes);
@@ -108,11 +149,34 @@ export const QrSecuritySettingsCard: React.FC<QrSecuritySettingsCardProps> = ({
     } finally {
       setLoading(false);
     }
-  }, [uid, compact]);
+  }, [uid, compact, userEmail]);
 
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  const handleSaveRecoveryPhone = async () => {
+    setFeedback(null);
+    setPhoneNotice(null);
+    setSavingPhone(true);
+    try {
+      const saved = await saveUserPhone(uid, phoneInput);
+      setPhoneInput(saved);
+      await onPhoneUpdated?.();
+      setPhoneNotice(
+        saved
+          ? `Celular / WhatsApp guardado correctamente (${saved}).`
+          : 'Número de celular borrado de tu perfil.'
+      );
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        text: error instanceof Error ? error.message : 'No se pudo guardar tu celular/WhatsApp.',
+      });
+    } finally {
+      setSavingPhone(false);
+    }
+  };
 
   const validateLocalSecret = (secret: string, confirm: string, mode: QrSecretMode): string | null => {
     if (mode === 'pin' && !/^\d{4,8}$/.test(secret)) {
@@ -147,6 +211,10 @@ export const QrSecuritySettingsCard: React.FC<QrSecuritySettingsCardProps> = ({
         maxAttempts: setupMaxAttempts,
         lockoutMinutes: setupLockoutMinutes,
       });
+      if (phoneInput.trim()) {
+        await saveUserPhone(uid, phoneInput).catch(() => {});
+        await onPhoneUpdated?.();
+      }
       await logQrAuditEvent(
         uid,
         'pin_configured',
@@ -262,20 +330,46 @@ export const QrSecuritySettingsCard: React.FC<QrSecuritySettingsCardProps> = ({
     try {
       await reauthenticateWithGoogle();
       setReauthVerified(true);
+      setEmailCodeSent(false);
+      setEmailOtpInput('');
       setFeedback({
         type: 'success',
-        text: 'Identidad confirmada con Google. Ahora define tu nuevo PIN o contraseña (válido por 5 minutos).',
+        text: `¡Listo! Confirmamos tu cuenta ${userEmail || 'de Google'}. Ahora escribe tu nuevo PIN o contraseña abajo.`,
       });
     } catch (error) {
       setFeedback({
         type: 'error',
         text:
           error instanceof Error && error.message.includes('popup-closed-by-user')
-            ? 'Verificación con Google cancelada. Intenta nuevamente.'
-            : 'No se pudo completar la reautenticación con Google. Permite las ventanas emergentes e intenta de nuevo.',
+            ? 'Cerraste la ventana de Google antes de confirmar. Vuelve a intentarlo tocando el botón.'
+            : 'No se pudo abrir la confirmación de Google. Si estás en celular, permite ventanas emergentes o intenta en Chrome.',
       });
     } finally {
       setReauthing(false);
+    }
+  };
+
+  const handleSendEmailCode = async () => {
+    setFeedback(null);
+    setSendingEmailCode(true);
+    try {
+      const res = await apiSendQrRecoveryEmailCode();
+      setEmailCodeSent(true);
+      setReauthVerified(false);
+      setFeedback({
+        type: 'success',
+        text: `Te enviamos un código de 6 dígitos a ${userEmail}. Revísalo (también en Spam) e ingrésalo abajo junto con tu nueva clave (válido por ${res.expiresInMinutes} minutos).`,
+      });
+    } catch (error) {
+      setFeedback({
+        type: 'error',
+        text:
+          error instanceof Error
+            ? error.message
+            : 'No se pudo enviar el código al correo. Puedes usar la confirmación directa con Google.',
+      });
+    } finally {
+      setSendingEmailCode(false);
     }
   };
 
@@ -284,10 +378,19 @@ export const QrSecuritySettingsCard: React.FC<QrSecuritySettingsCardProps> = ({
     if (!config) return;
     setFeedback(null);
 
-    if (!reauthVerified) {
+    const usingEmailOtp = emailCodeSent && emailOtpInput.trim().length > 0;
+    if (!reauthVerified && !usingEmailOtp) {
       setFeedback({
         type: 'error',
-        text: 'Primero debes confirmar tu identidad con Google usando el botón de verificación.',
+        text: 'Primero confirma tu identidad con tu correo de Google (Paso 1) o ingresa el código de 6 dígitos enviado a tu correo.',
+      });
+      return;
+    }
+
+    if (usingEmailOtp && !/^\d{6}$/.test(emailOtpInput.trim())) {
+      setFeedback({
+        type: 'error',
+        text: 'El código de verificación enviado al correo debe tener exactamente 6 dígitos numéricos.',
       });
       return;
     }
@@ -300,7 +403,12 @@ export const QrSecuritySettingsCard: React.FC<QrSecuritySettingsCardProps> = ({
 
     setSubmitting(true);
     try {
-      const res = await apiResetQrSecret(resetSecret.trim(), resetMode, config.pinVersion);
+      const res = await apiResetQrSecret(
+        resetSecret.trim(),
+        resetMode,
+        config.pinVersion,
+        usingEmailOtp ? emailOtpInput.trim() : undefined
+      );
       const updated = await updateQrSecuritySecret(uid, {
         pinHash: res.pinHash,
         pinSalt: res.pinSalt,
@@ -312,17 +420,19 @@ export const QrSecuritySettingsCard: React.FC<QrSecuritySettingsCardProps> = ({
         'pin_reset_reauth',
         'warning',
         '',
-        `Clave QR restablecida tras reautenticación con Google (v${res.pinVersion}). Bloqueo limpiado.`
+        `Clave QR restablecida mediante ${usingEmailOtp ? 'código por correo' : 'verificación con Google'} (v${res.pinVersion}). Bloqueo limpiado.`
       ).catch(() => {});
 
       setConfig(updated);
       setResetSecret('');
       setResetConfirm('');
+      setEmailOtpInput('');
+      setEmailCodeSent(false);
       setReauthVerified(false);
       setActiveAction('none');
       setFeedback({
         type: 'success',
-        text: 'PIN o contraseña restablecido de forma segura. Se desbloqueó el acceso al Calificador IA.',
+        text: '¡Nueva clave guardada! Tu Calificador IA ya está desbloqueado y listo para usar.',
       });
       onConfigUpdated?.(updated, {
         token: res.gradingSessionToken,
@@ -333,6 +443,10 @@ export const QrSecuritySettingsCard: React.FC<QrSecuritySettingsCardProps> = ({
       const code = (error as { code?: string })?.code;
       if (code === 'REAUTH_REQUIRED') {
         setReauthVerified(false);
+      }
+      if (code === 'OTP_EXPIRED') {
+        setEmailCodeSent(false);
+        setEmailOtpInput('');
       }
       setFeedback({
         type: 'error',
@@ -548,6 +662,21 @@ export const QrSecuritySettingsCard: React.FC<QrSecuritySettingsCardProps> = ({
             </div>
           </div>
 
+          <div>
+            <label className="block text-xs font-semibold text-[#0B1F3A] mb-1.5">
+              Tu celular / WhatsApp de recuperación{' '}
+              <span className="font-normal text-slate-500">(recomendado por si olvidas tu clave)</span>
+            </label>
+            <input
+              type="tel"
+              value={phoneInput}
+              onChange={(e) => setPhoneInput(e.target.value)}
+              placeholder="Ej. +57 310 570 5568"
+              maxLength={30}
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:border-[#1D63FF]"
+            />
+          </div>
+
           <button
             type="submit"
             disabled={submitting}
@@ -605,16 +734,18 @@ export const QrSecuritySettingsCard: React.FC<QrSecuritySettingsCardProps> = ({
               onClick={() => {
                 setFeedback(null);
                 setReauthVerified(false);
+                setEmailCodeSent(false);
+                setEmailOtpInput('');
                 setActiveAction(activeAction === 'reset' ? 'none' : 'reset');
               }}
               className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors cursor-pointer ${
                 activeAction === 'reset'
-                  ? 'bg-[#0B1F3A] text-white border-[#0B1F3A]'
-                  : 'bg-white text-[#0B1F3A] border-slate-200 hover:bg-slate-50'
+                  ? 'bg-[#1D63FF] text-white border-[#1D63FF]'
+                  : 'bg-blue-50 text-[#1D63FF] border-blue-200 hover:bg-blue-100'
               }`}
             >
               <RefreshCw className="w-3.5 h-3.5" />
-              Restablecer con Google
+              Olvidé mi contraseña / Restablecer
             </button>
 
             <button
@@ -716,87 +847,263 @@ export const QrSecuritySettingsCard: React.FC<QrSecuritySettingsCardProps> = ({
           {activeAction === 'reset' && (
             <form
               onSubmit={handleResetSecret}
-              className="p-4 sm:p-5 rounded-xl bg-slate-50 border border-slate-200 space-y-4"
+              className="p-4 sm:p-5 rounded-xl bg-blue-50/40 border border-blue-200 space-y-5"
             >
               <div>
-                <p className="text-xs font-bold text-[#0B1F3A]">
-                  Restablecimiento seguro mediante reautenticación con Google
+                <p className="text-sm font-bold text-[#0B1F3A]">
+                  Recuperar contraseña o PIN del Calificador QR
                 </p>
-                <p className="text-xs text-slate-500 mt-1">
-                  El servidor exige una confirmación reciente de tu cuenta de Google (máximo 5 minutos) antes de
-                  permitir crear un nuevo PIN o desbloquear intentos fallidos.
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                  Si olvidaste tu PIN o contraseña, verifica tu identidad usando tu correo registrado y crea una nueva clave al instante.
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  onClick={handleGoogleReauth}
-                  disabled={reauthing}
-                  className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#0B1F3A] hover:bg-[#14335D] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
-                >
-                  {reauthing ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  ) : (
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#06B6D4]" />
-                  )}
-                  {reauthVerified ? 'Identidad confirmada con Google' : 'Paso 1: Confirmar identidad con Google'}
-                </button>
-                {reauthVerified && (
-                  <span className="text-xs font-semibold text-emerald-700">
-                    Verificación activa · define tu nueva clave
-                  </span>
+              {/* Teacher's Registered Recovery Contact Summary + Inline Phone Registration */}
+              <div className="p-3.5 rounded-xl bg-white border border-slate-200 space-y-3">
+                <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                  Tus datos de recuperación registrados
+                </p>
+                <div className="grid sm:grid-cols-2 gap-3 text-xs">
+                  <div className="flex items-center gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-100">
+                    <Mail className="w-4 h-4 text-[#1D63FF] shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-[10px] text-slate-500">Correo verificado</p>
+                      <p className="font-semibold text-[#0B1F3A] truncate">
+                        {userEmail || 'Correo de tu cuenta Google'}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 p-2.5 rounded-lg bg-slate-50 border border-slate-100">
+                    <Phone className="w-4 h-4 text-emerald-600 shrink-0" />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[10px] text-slate-500">Celular / WhatsApp</p>
+                      <p className="font-semibold text-[#0B1F3A] truncate">
+                        {phoneInput.trim() || 'Aún no registrado'}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2 pt-1">
+                  <input
+                    type="tel"
+                    value={phoneInput}
+                    onChange={(e) => {
+                      setPhoneInput(e.target.value);
+                      setPhoneNotice(null);
+                    }}
+                    placeholder="Registra o actualiza tu celular / WhatsApp (ej. +57 310...)"
+                    maxLength={30}
+                    className="flex-1 px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs focus:outline-none focus:border-[#1D63FF]"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingPhone}
+                    onClick={() => void handleSaveRecoveryPhone()}
+                    className="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 disabled:opacity-60 text-white text-xs font-semibold cursor-pointer shrink-0"
+                  >
+                    {savingPhone ? 'Guardando...' : 'Guardar celular'}
+                  </button>
+                </div>
+                {phoneNotice && (
+                  <p className="text-xs font-medium text-emerald-700">{phoneNotice}</p>
                 )}
               </div>
 
-              {reauthVerified && (
-                <>
+              {/* Step 1: Recovery Options */}
+              <div className="space-y-3">
+                <p className="text-xs font-bold text-[#0B1F3A]">
+                  Paso 1: Elige cómo quieres recuperar tu acceso
+                </p>
+
+                <div className="grid sm:grid-cols-2 gap-3">
+                  {/* Option A: Instant Google Email Account Verification */}
+                  <button
+                    type="button"
+                    onClick={handleGoogleReauth}
+                    disabled={reauthing}
+                    className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer disabled:opacity-60 ${
+                      reauthVerified
+                        ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                        : 'bg-[#0B1F3A] hover:bg-[#14335D] border-[#0B1F3A] text-white'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2 font-bold text-xs">
+                      {reauthing ? (
+                        <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                      ) : (
+                        <ShieldCheck
+                          className={`w-4 h-4 shrink-0 ${reauthVerified ? 'text-emerald-600' : 'text-[#06B6D4]'}`}
+                        />
+                      )}
+                      <span>
+                        {reauthVerified
+                          ? '¡Correo confirmado con Google!'
+                          : 'Recuperar ahora con mi correo Google'}
+                      </span>
+                    </div>
+                    <p
+                      className={`text-[11px] mt-1 leading-snug ${
+                        reauthVerified ? 'text-emerald-700' : 'text-blue-200'
+                      }`}
+                    >
+                      {reauthVerified
+                        ? 'Identidad verificada. Escribe tu nueva clave abajo.'
+                        : `Inmediato y automático usando ${userEmail || 'tu correo Google'}.`}
+                    </p>
+                  </button>
+
+                  {/* Option B: 6-digit email OTP (if configured) OR WhatsApp Assistance */}
+                  {emailOtpEnabled ? (
+                    <button
+                      type="button"
+                      onClick={() => void handleSendEmailCode()}
+                      disabled={sendingEmailCode}
+                      className={`p-3.5 rounded-xl border text-left transition-colors cursor-pointer disabled:opacity-60 ${
+                        emailCodeSent
+                          ? 'bg-blue-50 border-[#1D63FF] text-[#0B1F3A]'
+                          : 'bg-white hover:bg-slate-50 border-slate-200 text-[#0B1F3A]'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 font-bold text-xs">
+                        {sendingEmailCode ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-[#1D63FF] shrink-0" />
+                        ) : (
+                          <Mail className="w-4 h-4 text-[#1D63FF] shrink-0" />
+                        )}
+                        <span>
+                          {emailCodeSent ? 'Código enviado a tu correo' : 'Enviar código de 6 dígitos al correo'}
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-1 leading-snug">
+                        Recibe un código temporal en {userEmail || 'tu correo registrado'}.
+                      </p>
+                    </button>
+                  ) : (
+                    <a
+                      href={buildWhatsAppLink(
+                        `Hola soporte AULALISTA, olvidé mi contraseña/PIN del Calificador QR y necesito ayuda para recuperarla.\nNombre: ${userName || 'Docente'}\nCorreo: ${userEmail || 'No indicado'}\nCelular registrado: ${phoneInput.trim() || 'No registrado'}`
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="p-3.5 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 text-left transition-colors block"
+                    >
+                      <div className="flex items-center gap-2 font-bold text-xs">
+                        <MessageCircle className="w-4 h-4 text-emerald-700 shrink-0" />
+                        <span>Solicitar ayuda por WhatsApp</span>
+                      </div>
+                      <p className="text-[11px] text-emerald-800 mt-1 leading-snug">
+                        Si no puedes confirmar con Google en tu celular, escríbenos directo por WhatsApp.
+                      </p>
+                    </a>
+                  )}
+                </div>
+
+                {emailOtpEnabled && (
+                  <div className="pt-1">
+                    <a
+                      href={buildWhatsAppLink(
+                        `Hola soporte AULALISTA, olvidé mi contraseña/PIN del Calificador QR y necesito ayuda para recuperarla.\nNombre: ${userName || 'Docente'}\nCorreo: ${userEmail || 'No indicado'}\nCelular registrado: ${phoneInput.trim() || 'No registrado'}`
+                      )}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:underline"
+                    >
+                      <MessageCircle className="w-3.5 h-3.5" />
+                      ¿Prefieres asistencia por WhatsApp? Escribir a soporte AULALISTA
+                    </a>
+                  </div>
+                )}
+              </div>
+
+              {/* Step 2: New PIN / Password Inputs once verified via Google or Email OTP */}
+              {(reauthVerified || emailCodeSent) && (
+                <div className="p-4 rounded-xl bg-white border border-blue-200 space-y-4">
+                  <p className="text-xs font-bold text-[#0B1F3A]">
+                    Paso 2: Crea tu nuevo PIN o contraseña QR
+                  </p>
+
+                  {emailCodeSent && !reauthVerified && (
+                    <div>
+                      <label className="block text-xs font-semibold text-[#0B1F3A] mb-1">
+                        Código de 6 dígitos enviado a {userEmail}
+                      </label>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={6}
+                        value={emailOtpInput}
+                        onChange={(e) => setEmailOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                        required
+                        placeholder="Ej. 482910"
+                        className="w-full sm:w-56 px-3.5 py-2.5 rounded-lg border border-slate-300 text-base font-mono tracking-widest focus:outline-none focus:border-[#1D63FF]"
+                      />
+                    </div>
+                  )}
+
                   <div className="grid sm:grid-cols-3 gap-3">
                     <div>
-                      <label className="block text-xs font-medium text-slate-600 mb-1">Formato</label>
+                      <label className="block text-xs font-medium text-slate-600 mb-1">Tipo de clave</label>
                       <select
                         value={resetMode}
-                        onChange={(e) => setResetMode(e.target.value as QrSecretMode)}
+                        onChange={(e) => {
+                          setResetMode(e.target.value as QrSecretMode);
+                          setResetSecret('');
+                          setResetConfirm('');
+                        }}
                         className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm focus:outline-none focus:border-[#1D63FF]"
                       >
-                        <option value="pin">PIN numérico</option>
-                        <option value="password">Contraseña</option>
+                        <option value="pin">PIN numérico (4–8 dígitos)</option>
+                        <option value="password">Contraseña (6–32 caracteres)</option>
                       </select>
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-600 mb-1">Nueva clave</label>
-                      <input
-                        type="password"
-                        inputMode={resetMode === 'pin' ? 'numeric' : 'text'}
-                        value={resetSecret}
-                        onChange={(e) => setResetSecret(e.target.value)}
-                        required
-                        placeholder={resetMode === 'pin' ? '4 a 8 dígitos' : '6 a 32 caracteres'}
-                        className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm focus:outline-none focus:border-[#1D63FF]"
-                      />
+                      <div className="relative">
+                        <input
+                          type={showResetSecrets ? 'text' : 'password'}
+                          inputMode={resetMode === 'pin' ? 'numeric' : 'text'}
+                          value={resetSecret}
+                          onChange={(e) => setResetSecret(e.target.value)}
+                          required
+                          maxLength={resetMode === 'pin' ? 8 : 32}
+                          placeholder={resetMode === 'pin' ? 'Ej. 1234' : 'Mínimo 6 caracteres'}
+                          className="w-full px-3 py-2 pr-9 rounded-lg border border-slate-200 bg-white text-sm focus:outline-none focus:border-[#1D63FF]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowResetSecrets((v) => !v)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 cursor-pointer"
+                          aria-label="Mostrar u ocultar nueva clave"
+                        >
+                          {showResetSecrets ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
                     </div>
                     <div>
                       <label className="block text-xs font-medium text-slate-600 mb-1">Confirmar clave</label>
                       <input
-                        type="password"
+                        type={showResetSecrets ? 'text' : 'password'}
                         inputMode={resetMode === 'pin' ? 'numeric' : 'text'}
                         value={resetConfirm}
                         onChange={(e) => setResetConfirm(e.target.value)}
                         required
+                        maxLength={resetMode === 'pin' ? 8 : 32}
                         placeholder="Repite la nueva clave"
                         className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm focus:outline-none focus:border-[#1D63FF]"
                       />
                     </div>
                   </div>
+
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-[#1D63FF] hover:bg-[#1550D6] text-white text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1D63FF] hover:bg-[#1550D6] text-white text-xs font-bold cursor-pointer disabled:opacity-60"
                   >
-                    {submitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    Paso 2: Restablecer PIN y desbloquear
+                    {submitting ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                    Guardar nueva clave y desbloquear ahora
                   </button>
-                </>
+                </div>
               )}
             </form>
           )}
