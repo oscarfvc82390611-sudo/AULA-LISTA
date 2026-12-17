@@ -2511,6 +2511,10 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
           onProfileRefresh={onProfileRefresh}
           onSessionExpired={() => onSessionChange(null)}
           onNavigateToCreateEval={() => onNavigate('evaluacion')}
+          onOpenGradingRecord={(recordId) => {
+            setExpandedRecordId(recordId);
+            setActiveTab('calificaciones');
+          }}
         />
       )}
     </div>

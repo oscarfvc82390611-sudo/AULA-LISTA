@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ClipboardCheck,
   Copy,
+  Eye,
   ExternalLink,
   Globe,
   Link2,
@@ -65,6 +66,32 @@ interface OnlineExamsPanelProps {
   onProfileRefresh: () => Promise<void>;
   onSessionExpired: () => void;
   onNavigateToCreateEval: () => void;
+  onOpenGradingRecord?: (recordId: string) => void;
+}
+
+function getGradeBadgeMeta(gradeScale5: number): { label: string; classes: string } {
+  if (gradeScale5 >= 4.5) {
+    return {
+      label: 'Superior',
+      classes: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    };
+  }
+  if (gradeScale5 >= 4.0) {
+    return {
+      label: 'Alto',
+      classes: 'bg-emerald-50 text-emerald-800 border-emerald-200',
+    };
+  }
+  if (gradeScale5 >= 3.0) {
+    return {
+      label: 'Básico · Aprobó',
+      classes: 'bg-amber-50 text-amber-800 border-amber-200',
+    };
+  }
+  return {
+    label: 'Bajo · No aprobó',
+    classes: 'bg-red-50 text-red-700 border-red-200',
+  };
 }
 
 function normalizeName(value: string): string {
@@ -114,6 +141,7 @@ export const OnlineExamsPanel: React.FC<OnlineExamsPanelProps> = ({
   onProfileRefresh,
   onSessionExpired,
   onNavigateToCreateEval,
+  onOpenGradingRecord,
 }) => {
   const [onlineExams, setOnlineExams] = useState<OnlineExam[]>([]);
   const [submissions, setSubmissions] = useState<OnlineExamSubmission[]>([]);
@@ -853,11 +881,14 @@ export const OnlineExamsPanel: React.FC<OnlineExamsPanelProps> = ({
                             {sub.studentCode}
                           </span>
                         )}
-                        {sub.status === 'graded' ? (
-                          <span className="text-[11px] font-bold px-2.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200">
-                            Nota: {sub.gradeScale5.toFixed(1)} / 5.0 ({sub.percentage}%)
-                          </span>
-                        ) : (
+                        {sub.status === 'graded' ? (() => {
+                          const badge = getGradeBadgeMeta(sub.gradeScale5);
+                          return (
+                            <span className={`text-[11px] font-bold px-2.5 py-0.5 rounded-md border ${badge.classes}`}>
+                              Nota: {sub.gradeScale5.toFixed(1)} / 5.0 ({sub.percentage}%) · {badge.label}
+                            </span>
+                          );
+                        })() : (
                           <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200">
                             Pendiente de calificar
                           </span>
@@ -889,10 +920,23 @@ export const OnlineExamsPanel: React.FC<OnlineExamsPanelProps> = ({
                           )}
                         </button>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
-                          <CheckCircle2 className="w-4 h-4" />
-                          Guardado en Calificaciones
-                        </span>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {sub.gradingRecordId && onOpenGradingRecord ? (
+                            <button
+                              type="button"
+                              onClick={() => onOpenGradingRecord(sub.gradingRecordId)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-[#0B1F3A] cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5 text-[#1D63FF]" />
+                              Ver detalle
+                            </button>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-xs font-semibold text-emerald-700">
+                              <CheckCircle2 className="w-4 h-4" />
+                              Guardado en Calificaciones
+                            </span>
+                          )}
+                        </div>
                       )}
 
                       <button
