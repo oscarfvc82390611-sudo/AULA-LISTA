@@ -502,6 +502,88 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "OnlineExam": {
+      "title": "OnlineExam",
+      "description": "Public student-facing exam snapshot accessible strictly via an unguessable share token. Strictly omits all answer keys, rubrics, explanations, and private teacher contacts.",
+      "type": "object",
+      "properties": {
+        "shareToken": { "type": "string", "minLength": 28, "maxLength": 40, "pattern": "^EXM-[A-Z0-9]{24,36}$" },
+        "evaluationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "subject": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "level": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "institution": { "type": "string", "maxLength": 160 },
+        "teacherName": { "type": "string", "maxLength": 120 },
+        "instructions": { "type": "string", "maxLength": 1500 },
+        "estimatedDuration": { "type": "string", "maxLength": 60 },
+        "totalPoints": { "type": "number" },
+        "multipleChoice": { "type": "array", "description": "Up to 40 multiple-choice prompts without correctOption or explanation." },
+        "trueFalse": { "type": "array", "description": "Up to 40 true/false statements without answer or justification." },
+        "openQuestions": { "type": "array", "description": "Up to 25 open questions without expectedAnswer or gradingCriteria." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "shareToken",
+        "evaluationId",
+        "ownerId",
+        "active",
+        "title",
+        "subject",
+        "level",
+        "institution",
+        "teacherName",
+        "instructions",
+        "estimatedDuration",
+        "totalPoints",
+        "multipleChoice",
+        "trueFalse",
+        "openQuestions",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "OnlineExamSubmission": {
+      "title": "OnlineExamSubmission",
+      "description": "Student answer submission for an active online exam. Write-only by students via valid active shareToken; strictly private read/grade/sync by the owning teacher.",
+      "type": "object",
+      "properties": {
+        "shareToken": { "type": "string", "minLength": 28, "maxLength": 40, "pattern": "^EXM-[A-Z0-9]{24,36}$" },
+        "evaluationId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "studentName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "studentCode": { "type": "string", "maxLength": 40 },
+        "responses": { "type": "object", "description": "Map with multipleChoice, trueFalse, and openQuestions student answers." },
+        "status": { "type": "string", "enum": ["pending", "graded"] },
+        "gradingRecordId": { "type": "string", "maxLength": 128 },
+        "scoreEarned": { "type": "number" },
+        "totalPoints": { "type": "number" },
+        "percentage": { "type": "number" },
+        "gradeScale5": { "type": "number" },
+        "syncedToStudentId": { "type": "string", "maxLength": 128 },
+        "submittedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "shareToken",
+        "evaluationId",
+        "ownerId",
+        "studentName",
+        "studentCode",
+        "responses",
+        "status",
+        "gradingRecordId",
+        "scoreEarned",
+        "totalPoints",
+        "percentage",
+        "gradeScale5",
+        "syncedToStudentId",
+        "submittedAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -568,6 +650,14 @@
     "/adminClients/{clientId}": {
       "schema": { "$ref": "#/entities/AdminClientRecord" },
       "description": "Strictly admin-only client subscription database with monthly payment tracking and active/paused toggle controls."
+    },
+    "/onlineExams/{shareToken}": {
+      "schema": { "$ref": "#/entities/OnlineExam" },
+      "description": "Answer-key-free student exam snapshots shared via WhatsApp link using unguessable EXM tokens."
+    },
+    "/onlineExamSubmissions/{submissionId}": {
+      "schema": { "$ref": "#/entities/OnlineExamSubmission" },
+      "description": "Student exam answer submissions linked to an active online exam; readable and gradable exclusively by the owning teacher."
     }
   }
 }

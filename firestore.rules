@@ -1102,5 +1102,169 @@ service cloud.firestore {
 
       allow delete: if isValidId(clientId) && isAdmin();
     }
+
+    // ============================================================
+    // 17 & 18. ONLINE EXAMS (WHATSAPP LINK) & STUDENT SUBMISSIONS
+    // Answer-Key-Free Public Exam Snapshot + Write-Only Student Submissions
+    // ============================================================
+
+    function isValidOnlineExamToken(token) {
+      return token is string
+        && token.size() >= 28
+        && token.size() <= 40
+        && token.matches('^EXM-[A-Z0-9]{24,36}$');
+    }
+
+    function isValidOnlineExam(data, expectedToken) {
+      return data.keys().hasAll([
+          'shareToken', 'evaluationId', 'ownerId', 'active', 'title',
+          'subject', 'level', 'institution', 'teacherName', 'instructions',
+          'estimatedDuration', 'totalPoints', 'multipleChoice', 'trueFalse',
+          'openQuestions', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'shareToken', 'evaluationId', 'ownerId', 'active', 'title',
+          'subject', 'level', 'institution', 'teacherName', 'instructions',
+          'estimatedDuration', 'totalPoints', 'multipleChoice', 'trueFalse',
+          'openQuestions', 'createdAt', 'updatedAt'
+        ])
+        && isValidOnlineExamToken(data.shareToken)
+        && data.shareToken == expectedToken
+        && isValidId(data.evaluationId)
+        && isValidId(data.ownerId)
+        && data.active is bool
+        && isValidString(data.title, 1, 200)
+        && isValidString(data.subject, 1, 100)
+        && isValidString(data.level, 1, 80)
+        && isValidString(data.institution, 0, 160)
+        && isValidString(data.teacherName, 0, 120)
+        && isValidString(data.instructions, 0, 1500)
+        && isValidString(data.estimatedDuration, 0, 60)
+        && data.totalPoints is number && data.totalPoints > 0 && data.totalPoints <= 10000
+        && isValidBoundedMapList(data.multipleChoice, 40)
+        && isValidBoundedMapList(data.trueFalse, 40)
+        && isValidBoundedMapList(data.openQuestions, 25)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOnlineResponsesMap(m) {
+      return m is map
+        && m.keys().hasAll(['multipleChoice', 'trueFalse', 'openQuestions'])
+        && m.keys().hasOnly(['multipleChoice', 'trueFalse', 'openQuestions'])
+        && m.multipleChoice is map && m.multipleChoice.size() <= 40
+        && m.trueFalse is map && m.trueFalse.size() <= 40
+        && m.openQuestions is map && m.openQuestions.size() <= 25;
+    }
+
+    function isValidOnlineExamSubmission(data) {
+      return data.keys().hasAll([
+          'shareToken', 'evaluationId', 'ownerId', 'studentName', 'studentCode',
+          'responses', 'status', 'gradingRecordId', 'scoreEarned', 'totalPoints',
+          'percentage', 'gradeScale5', 'syncedToStudentId', 'submittedAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'shareToken', 'evaluationId', 'ownerId', 'studentName', 'studentCode',
+          'responses', 'status', 'gradingRecordId', 'scoreEarned', 'totalPoints',
+          'percentage', 'gradeScale5', 'syncedToStudentId', 'submittedAt', 'updatedAt'
+        ])
+        && isValidOnlineExamToken(data.shareToken)
+        && isValidId(data.evaluationId)
+        && isValidId(data.ownerId)
+        && isValidString(data.studentName, 2, 120)
+        && isValidString(data.studentCode, 0, 40)
+        && isValidOnlineResponsesMap(data.responses)
+        && data.status in ['pending', 'graded']
+        && isValidString(data.gradingRecordId, 0, 128)
+        && data.scoreEarned is number && data.scoreEarned >= 0 && data.scoreEarned <= 10000
+        && data.totalPoints is number && data.totalPoints >= 0 && data.totalPoints <= 10000
+        && data.percentage is number && data.percentage >= 0 && data.percentage <= 100
+        && data.gradeScale5 is number && data.gradeScale5 >= 0 && data.gradeScale5 <= 5
+        && isValidString(data.syncedToStudentId, 0, 128)
+        && data.submittedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // 17. /onlineExams/{shareToken} — Public Answer-Key-Free Student Exam Link
+    match /onlineExams/{shareToken} {
+      // Single-document read strictly by cryptographically random token when active (or by owning teacher)
+      allow get: if isValidOnlineExamToken(shareToken)
+        && (existing().active == true || (isSignedIn() && existing().ownerId == request.auth.uid));
+
+      // Zero unauthenticated listing — only the owning teacher lists their own shared exams
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      allow create: if isValidOnlineExamToken(shareToken)
+        && isSignedIn()
+        && isValidOnlineExam(incoming(), shareToken)
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/materials/$(incoming().evaluationId))
+        && get(/databases/$(database)/documents/materials/$(incoming().evaluationId)).data.ownerId == request.auth.uid
+        && get(/databases/$(database)/documents/materials/$(incoming().evaluationId)).data.type == 'evaluacion';
+
+      allow update: if isValidOnlineExamToken(shareToken)
+        && isSignedIn()
+        && isValidOnlineExam(incoming(), shareToken)
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().evaluationId == existing().evaluationId
+        && incoming().shareToken == existing().shareToken
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'active', 'title', 'subject', 'level', 'institution', 'teacherName',
+          'instructions', 'estimatedDuration', 'totalPoints',
+          'multipleChoice', 'trueFalse', 'openQuestions', 'updatedAt'
+        ]);
+
+      allow delete: if isValidOnlineExamToken(shareToken)
+        && isSignedIn()
+        && existing().ownerId == request.auth.uid;
+    }
+
+    // 18. /onlineExamSubmissions/{submissionId} — Write-Only by Students, Strictly Private to Owning Teacher
+    match /onlineExamSubmissions/{submissionId} {
+      // Strictly owner-only read & list: students NEVER read other students' submissions
+      allow get: if isValidId(submissionId) && isSignedIn() && existing().ownerId == request.auth.uid;
+      allow list: if isSignedIn() && existing().ownerId == request.auth.uid;
+
+      // Student submits answers without login ONLY for a valid, currently active online exam
+      allow create: if isValidId(submissionId)
+        && isValidOnlineExamSubmission(incoming())
+        && incoming().status == 'pending'
+        && incoming().gradingRecordId == ''
+        && incoming().scoreEarned == 0
+        && incoming().percentage == 0
+        && incoming().gradeScale5 == 0
+        && incoming().syncedToStudentId == ''
+        && incoming().submittedAt == request.time
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/onlineExams/$(incoming().shareToken))
+        && get(/databases/$(database)/documents/onlineExams/$(incoming().shareToken)).data.active == true
+        && incoming().ownerId == get(/databases/$(database)/documents/onlineExams/$(incoming().shareToken)).data.ownerId
+        && incoming().evaluationId == get(/databases/$(database)/documents/onlineExams/$(incoming().shareToken)).data.evaluationId;
+
+      // Only the owning teacher can record grading results and gradebook sync status
+      allow update: if isValidId(submissionId)
+        && isSignedIn()
+        && isValidOnlineExamSubmission(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().evaluationId == existing().evaluationId
+        && incoming().shareToken == existing().shareToken
+        && incoming().studentName == existing().studentName
+        && incoming().studentCode == existing().studentCode
+        && incoming().responses == existing().responses
+        && incoming().submittedAt == existing().submittedAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'gradingRecordId', 'scoreEarned', 'totalPoints',
+          'percentage', 'gradeScale5', 'syncedToStudentId', 'updatedAt'
+        ]);
+
+      allow delete: if isValidId(submissionId) && isSignedIn() && existing().ownerId == request.auth.uid;
+    }
   }
 }

@@ -14,6 +14,7 @@ import {
   Eye,
   EyeOff,
   FileImage,
+  Globe,
   History,
   KeyRound,
   Loader2,
@@ -75,6 +76,7 @@ import type {
   StudentRecord,
   UserProfile,
 } from '../types';
+import { OnlineExamsPanel } from './OnlineExamsPanel';
 import { QrSecuritySettingsCard } from './QrSecuritySettingsCard';
 
 interface CalificadorViewProps {
@@ -88,7 +90,7 @@ interface CalificadorViewProps {
   onNavigate: (section: AppSection) => void;
 }
 
-type CalificadorTab = 'calificar' | 'qrs' | 'calificaciones' | 'auditoria';
+type CalificadorTab = 'calificar' | 'online' | 'qrs' | 'calificaciones' | 'auditoria';
 
 const AUDIT_LABELS: Record<string, string> = {
   pin_configured: 'PIN/Contraseña configurados',
@@ -1263,10 +1265,10 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
             <ShieldCheck className="w-4 h-4" />
             <span>Sesión de calificación verificada con PIN · Expira en {formatCountdown(remainingSessionMs)}</span>
           </div>
-          <h1 className="text-xl sm:text-2xl font-bold">Calificador IA con Protección QR</h1>
+          <h1 className="text-xl sm:text-2xl font-bold">Calificador IA (Impreso con QR y En Línea)</h1>
           <p className="text-xs sm:text-sm text-blue-200">
-            Escanea códigos QR exclusivos de tus evaluaciones, califica entregas con Gemini IA y consulta tu
-            historial privado de notas.
+            Califica exámenes impresos tomando foto a las hojas con QR o envía el examen en línea por WhatsApp para
+            que tus estudiantes respondan desde el celular o computador.
           </p>
         </div>
 
@@ -1294,7 +1296,8 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
       <div className="flex flex-wrap gap-2 border-b border-slate-200 pb-3">
         {(
           [
-            { id: 'calificar', label: 'Escanear QR y Calificar', icon: ScanLine },
+            { id: 'calificar', label: 'Impreso (QR y Fotos)', icon: ScanLine },
+            { id: 'online', label: 'En Línea (WhatsApp)', icon: Globe },
             { id: 'qrs', label: `Códigos QR (${evaluations.length})`, icon: QrCode },
             { id: 'calificaciones', label: `Calificaciones (${gradingRecords.length})`, icon: ClipboardCheck },
             { id: 'auditoria', label: `Auditoría (${auditLogs.length})`, icon: History },
@@ -2490,6 +2493,25 @@ export const CalificadorView: React.FC<CalificadorViewProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* TAB: ONLINE EXAM BY WHATSAPP LINK */}
+      {activeTab === 'online' && gradingSession && (
+        <OnlineExamsPanel
+          profile={profile}
+          evaluations={evaluations}
+          gradingSession={gradingSession}
+          teacherCourses={teacherCourses}
+          teacherStudents={teacherStudents}
+          onStudentsUpdated={setTeacherStudents}
+          onGradingRecordSaved={(record) => {
+            setGradingRecords((prev) => [record, ...prev]);
+            void listQrAuditLogs(profile.uid).then(setAuditLogs).catch(() => {});
+          }}
+          onProfileRefresh={onProfileRefresh}
+          onSessionExpired={() => onSessionChange(null)}
+          onNavigateToCreateEval={() => onNavigate('evaluacion')}
+        />
       )}
     </div>
   );

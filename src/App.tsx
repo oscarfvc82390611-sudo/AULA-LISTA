@@ -69,11 +69,13 @@ import { LicenseRequiredGate } from './components/LicenseRequiredGate';
 import { ModuleGenerator } from './components/ModuleGenerator';
 import { OfflineIndicator, PWAInstallButton } from './components/PWAInstallButton';
 import { ProfileView } from './components/ProfileView';
+import { PublicOnlineExamView } from './components/PublicOnlineExamView';
 import { PublicStudentReportView } from './components/PublicStudentReportView';
 import { StudentQrNoticeView } from './components/StudentQrNoticeView';
 import { StudentsOrganizerView } from './components/StudentsOrganizerView';
 import { SupportView } from './components/SupportView';
 import { ThemePickerModal, ThemeShowcasePage } from './components/ThemeBackdropPicker';
+import { isValidOnlineExamToken } from './services/onlineExamService';
 import { isValidReportShareToken } from './services/studentReportCardService';
 
 const SECTION_LABELS: Record<AppSection, string> = {
@@ -225,6 +227,13 @@ function AulaListaWorkspace() {
     if (typeof window === 'undefined') return null;
     const param = new URLSearchParams(window.location.search).get('boletin')?.trim();
     return param && isValidReportShareToken(param) ? param : param ? param.slice(0, 60) : null;
+  });
+
+  // Answer-Key-Free Student Online Exam (?examen=EXM-...)
+  const [pendingExamToken, setPendingExamToken] = useState<string | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const param = new URLSearchParams(window.location.search).get('examen')?.trim();
+    return param && isValidOnlineExamToken(param) ? param : param ? param.slice(0, 60) : null;
   });
 
   // Visual 8-Style Photo Showcase (?fondos=1)
@@ -515,6 +524,25 @@ function AulaListaWorkspace() {
           isSignedInTeacher={Boolean(user && profile)}
           onGoHome={() => {
             setPendingBoletinToken(null);
+            if (typeof window !== 'undefined') {
+              window.history.replaceState({}, '', window.location.pathname);
+            }
+          }}
+        />
+        <OfflineIndicator />
+      </>
+    );
+  }
+
+  // Answer-Key-Free Student Online Exam (?examen=EXM-...) — accessible without student login
+  if (pendingExamToken) {
+    return (
+      <>
+        <PublicOnlineExamView
+          shareToken={pendingExamToken}
+          isSignedInTeacher={Boolean(user && profile)}
+          onGoHome={() => {
+            setPendingExamToken(null);
             if (typeof window !== 'undefined') {
               window.history.replaceState({}, '', window.location.pathname);
             }

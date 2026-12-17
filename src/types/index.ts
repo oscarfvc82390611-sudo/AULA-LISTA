@@ -552,3 +552,69 @@ export interface StudentReportCard {
   createdAt: Timestamp | null;
   updatedAt: Timestamp | null;
 }
+
+export interface OnlineExamMultipleChoiceItem {
+  number: number;
+  question: string;
+  options: string[];
+  points: number;
+}
+
+export interface OnlineExamTrueFalseItem {
+  number: number;
+  statement: string;
+  points: number;
+}
+
+export interface OnlineExamOpenQuestionItem {
+  number: number;
+  question: string;
+  responseLines: number;
+  points: number;
+}
+
+export interface OnlineExam {
+  shareToken: string;
+  evaluationId: string;
+  ownerId: string;
+  active: boolean;
+  title: string;
+  subject: string;
+  level: string;
+  institution: string;
+  teacherName: string;
+  instructions: string;
+  estimatedDuration: string;
+  totalPoints: number;
+  multipleChoice: OnlineExamMultipleChoiceItem[];
+  trueFalse: OnlineExamTrueFalseItem[];
+  openQuestions: OnlineExamOpenQuestionItem[];
+  createdAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
+export interface OnlineExamResponses {
+  multipleChoice: Record<string, string>;
+  trueFalse: Record<string, string>;
+  openQuestions: Record<string, string>;
+}
+
+export interface OnlineExamSubmission {
+  id: string;
+  shareToken: string;
+  evaluationId: string;
+  ownerId: string;
+  studentName: string;
+  studentCode: string;
+  responses: OnlineExamResponses;
+  status: 'pending' | 'graded';
+  gradingRecordId: string;
+  scoreEarned: number;
+  totalPoints: number;
+  percentage: number;
+  gradeScale5: number;
+  syncedToStudentId: string;
+  submittedAt: Timestamp | null;
+  updatedAt: Timestamp | null;
+}
+
