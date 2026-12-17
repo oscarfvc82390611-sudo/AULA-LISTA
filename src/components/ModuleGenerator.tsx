@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { AlertCircle, CheckCircle2, KeyRound, Layers, Loader2, Minus, Plus, Sparkles } from 'lucide-react';
+import { AlertCircle, CheckCircle2, FileUp, KeyRound, Layers, Loader2, Minus, Plus, Sparkles } from 'lucide-react';
 import {
   DEFAULT_SUBJECTS,
   DIFFICULTY_LEVELS,
@@ -29,6 +29,7 @@ import type {
   ServerTimeInfo,
   UserProfile,
 } from '../types';
+import { CustomEvaluationPanel } from './CustomEvaluationPanel';
 import { MaterialViewer } from './MaterialViewer';
 
 interface ModuleGeneratorProps {
@@ -89,6 +90,7 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
   const [savedMaterial, setSavedMaterial] = useState<EducationalMaterial | null>(null);
   const [saving, setSaving] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
+  const [evaluationMode, setEvaluationMode] = useState<'ai' | 'custom'>('ai');
 
   const meta = MODULE_METADATA[moduleType];
   const totalQuota = profile.aiMonthlyLimit + profile.aiBonusCredits;
@@ -365,11 +367,119 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
         </div>
       )}
 
-      {/* Configuration Form */}
-      <form
-        onSubmit={handleGenerate}
-        className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6"
-      >
+      {/* Evaluation Mode Switcher: AI Generator vs Custom Teacher Questions (Photo or Word/PDF) */}
+      {moduleType === 'evaluacion' && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              setEvaluationMode('ai');
+              setError(null);
+            }}
+            className={`flex items-center gap-3 p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+              evaluationMode === 'ai'
+                ? 'bg-[#0B1F3A] text-white border-[#0B1F3A] shadow-sm'
+                : 'bg-white text-[#0B1F3A] border-slate-200 hover:border-[#1D63FF]'
+            }`}
+          >
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                evaluationMode === 'ai' ? 'bg-white/15 text-white' : 'bg-blue-50 text-[#1D63FF]'
+              }`}
+            >
+              <Sparkles className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-sm font-bold">Generar evaluación con IA</p>
+              <p
+                className={`text-xs mt-0.5 ${
+                  evaluationMode === 'ai' ? 'text-slate-300' : 'text-slate-500'
+                }`}
+              >
+                Escribe un tema y AULALISTA crea todas las preguntas
+              </p>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setEvaluationMode('custom');
+              setError(null);
+            }}
+            className={`flex items-center gap-3 p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+              evaluationMode === 'custom'
+                ? 'bg-[#0B1F3A] text-white border-[#0B1F3A] shadow-sm'
+                : 'bg-white text-[#0B1F3A] border-slate-200 hover:border-[#1D63FF]'
+            }`}
+          >
+            <div
+              className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                evaluationMode === 'custom' ? 'bg-emerald-400/20 text-emerald-200' : 'bg-emerald-50 text-emerald-700'
+              }`}
+            >
+              <FileUp className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-sm font-bold">Preguntas personalizadas</p>
+              <p
+                className={`text-xs mt-0.5 ${
+                  evaluationMode === 'custom' ? 'text-slate-300' : 'text-slate-500'
+                }`}
+              >
+                Sube foto(s) o archivo Word (.docx) / PDF con tus preguntas
+              </p>
+            </div>
+          </button>
+        </div>
+      )}
+
+      {/* Custom Teacher Questions Panel (Evaluation Only) */}
+      {moduleType === 'evaluacion' && evaluationMode === 'custom' ? (
+        <>
+          <CustomEvaluationPanel
+            profile={profile}
+            serverTime={serverTime}
+            selectableSubjects={selectableSubjects}
+            selectedSubjectOption={selectedSubjectOption}
+            customSubjectInput={customSubjectInput}
+            isOtherSelected={isOtherSelected}
+            onSelectSubjectOption={(next) => {
+              setSelectedSubjectOption(next);
+              if (next === OTHER_SUBJECT_OPTION) {
+                setConfig((prev) => ({ ...prev, subject: customSubjectInput.trim() }));
+              } else {
+                setConfig((prev) => ({ ...prev, subject: next }));
+              }
+            }}
+            onChangeCustomSubjectInput={(val) => {
+              setCustomSubjectInput(val);
+              setConfig((prev) => ({ ...prev, subject: val.trim() }));
+            }}
+            config={config}
+            onUpdateConfig={setConfig}
+            persistCustomSubjectIfNeeded={persistCustomSubjectIfNeeded}
+            onProfileRefresh={onProfileRefresh}
+            onEvaluationReady={({ content, saved, notice }) => {
+              setGeneratedContent(content);
+              setSavedMaterial(saved);
+              onMaterialSaved(saved);
+              setSaveNotice(notice);
+            }}
+          />
+          {saveNotice && (
+            <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-sm text-emerald-800 flex items-center gap-2.5">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span>{saveNotice}</span>
+            </div>
+          )}
+        </>
+      ) : (
+        /* Configuration Form */
+        <form
+          onSubmit={handleGenerate}
+          className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 space-y-6"
+        >
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {/* Subject / Specialty */}
           <div>
@@ -729,6 +839,7 @@ export const ModuleGenerator: React.FC<ModuleGeneratorProps> = ({
           </div>
         </div>
       </form>
+      )}
 
       {/* Generated Material Preview */}
       {generatedContent && (

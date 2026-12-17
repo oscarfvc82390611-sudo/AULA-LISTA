@@ -416,3 +416,186 @@ export const gradingSchema: Schema = {
     'itemResults',
   ],
 };
+
+// Standard JSON Schema (lowercase types) for ai.interactions.create response_format
+export const evaluationJsonSchema = {
+  type: 'object',
+  properties: {
+    title: { type: 'string', description: 'Título claro de la evaluación.' },
+    instructions: { type: 'string', description: 'Instrucciones generales breves para el estudiante.' },
+    totalPoints: { type: 'integer', description: 'Suma exacta de los puntos de todas las preguntas.' },
+    estimatedDuration: { type: 'string', description: 'Duración estimada de la evaluación.' },
+    multipleChoice: {
+      type: 'array',
+      description: 'Preguntas de selección múltiple encontradas en el material del docente (vacío si no hay).',
+      items: {
+        type: 'object',
+        properties: {
+          number: { type: 'integer' },
+          question: { type: 'string' },
+          options: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Opciones de respuesta rotuladas claramente (ej. "A. ...", "B. ...", "C. ...", "D. ...").',
+          },
+          correctOption: {
+            type: 'string',
+            description: 'Letra de la opción correcta (A, B, C, D o la correspondiente).',
+          },
+          explanation: {
+            type: 'string',
+            description: 'Breve explicación de la respuesta correcta para la clave del docente.',
+          },
+          points: { type: 'integer' },
+        },
+        required: ['number', 'question', 'options', 'correctOption', 'explanation', 'points'],
+      },
+    },
+    trueFalse: {
+      type: 'array',
+      description: 'Enunciados de verdadero o falso encontrados en el material del docente (vacío si no hay).',
+      items: {
+        type: 'object',
+        properties: {
+          number: { type: 'integer' },
+          statement: { type: 'string' },
+          answer: { type: 'boolean' },
+          justification: {
+            type: 'string',
+            description: 'Breve justificación para la clave del docente.',
+          },
+          points: { type: 'integer' },
+        },
+        required: ['number', 'statement', 'answer', 'justification', 'points'],
+      },
+    },
+    openQuestions: {
+      type: 'array',
+      description: 'Preguntas abiertas, de desarrollo, completar o resolver problemas encontradas en el material del docente (vacío si no hay).',
+      items: {
+        type: 'object',
+        properties: {
+          number: { type: 'integer' },
+          question: { type: 'string' },
+          expectedAnswer: {
+            type: 'string',
+            description: 'Respuesta esperada clara y acorde al nivel del docente para calificar.',
+          },
+          gradingCriteria: {
+            type: 'string',
+            description: 'Criterio práctico de calificación acorde al nivel del estudiante.',
+          },
+          responseLines: {
+            type: 'integer',
+            description: 'Cantidad sugerida de líneas para escribir (entre 2 y 6).',
+          },
+          points: { type: 'integer' },
+        },
+        required: ['number', 'question', 'expectedAnswer', 'gradingCriteria', 'responseLines', 'points'],
+      },
+    },
+    diagram: {
+      type: 'object',
+      properties: {
+        title: { type: 'string' },
+        subtitle: { type: 'string' },
+        nodes: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              label: { type: 'string' },
+              detail: { type: 'string' },
+            },
+            required: ['label', 'detail'],
+          },
+        },
+      },
+      required: ['title', 'subtitle', 'nodes'],
+    },
+  },
+  required: [
+    'title',
+    'instructions',
+    'totalPoints',
+    'estimatedDuration',
+    'multipleChoice',
+    'trueFalse',
+    'openQuestions',
+    'diagram',
+  ],
+} as const;
+
+export function buildCustomEvaluationPrompt(params: {
+  subject: string;
+  topic: string;
+  level: string;
+  duration: string;
+  fidelityMode: 'exact' | 'polish';
+  rawText: string;
+  sourceFileName: string;
+  imageCount: number;
+  hasPdf: boolean;
+}): string {
+  const fidelityDirective =
+    params.fidelityMode === 'exact'
+      ? `MODO DE FIDELIDAD ESTRICTA (PRIORIDAD MÁXIMA):
+- Respeta EXACTAMENTE el texto, las preguntas, las opciones y el nivel de sencillez/dificultad escritos por el docente.
+- PROHIBIDO volver las preguntas más avanzadas, técnicas, largas o universitarias de lo que escribió el docente.
+- Corrige únicamente errores evidentes de ortografía, puntuación o lectura de escritura a mano, manteniendo intacta la intención y el nivel original del profesor.`
+      : `MODO MEJORAR REDACCIÓN MANTENIENDO EL NIVEL:
+- Mejora ligeramente la claridad, ortografía y formato de las preguntas del docente para que se lean muy profesionales al imprimir o enviar por WhatsApp.
+- PROHIBIDO aumentar la dificultad académica ni cambiar el tema o alcance de las preguntas originales del docente.`;
+
+  const sourcesSummary: string[] = [];
+  if (params.imageCount > 0) {
+    sourcesSummary.push(`${params.imageCount} fotografía(s) de hoja(s) con preguntas del docente`);
+  }
+  if (params.hasPdf) {
+    sourcesSummary.push(`1 archivo PDF adjunto (${params.sourceFileName || 'documento.pdf'})`);
+  }
+  if (params.rawText) {
+    sourcesSummary.push(
+      params.sourceFileName && !params.hasPdf
+        ? `texto extraído del archivo "${params.sourceFileName}"`
+        : 'texto escrito/pegado por el docente'
+    );
+  }
+
+  return `
+Actúa como el organizador de evaluaciones personalizadas de AULALISTA.
+El docente preparó SUS PROPIAS PREGUNTAS y quiere que las transcribas, ordenes y estructures automáticamente en una evaluación oficial lista para imprimir con QR, compartir por WhatsApp y calificar con Calificador IA.
+
+CONTEXTO DEL DOCENTE:
+- Asignatura o especialidad: ${params.subject}
+- Título o tema sugerido: ${params.topic || '(Detéctalo automáticamente a partir de las preguntas del docente)'}
+- Nivel educativo: ${params.level}
+- Duración estimada: ${params.duration}
+- Fuentes recibidas: ${sourcesSummary.join(' + ')}
+
+${fidelityDirective}
+
+REGLAS OBLIGATORIAS DE ORGANIZACIÓN:
+1. INCLUYE TODAS Y CADA UNA DE LAS PREGUNTAS que aparezcan en las fotos, archivo PDF, documento Word o texto del docente (pueden ser 1, 5, 15, 25 o hasta 40 preguntas; NO recortes ni resumas ni omitas ninguna pregunta).
+2. NO INVENTES preguntas adicionales que el docente no haya escrito. Si el docente solo escribió preguntas abiertas, devuelve multipleChoice: [] y trueFalse: []. Si solo escribió selección múltiple, devuelve trueFalse: [] y openQuestions: [].
+3. Clasifica cada pregunta fielmente en su sección:
+   - "multipleChoice": preguntas con opciones (A, B, C, D... o viñetas). Asegúrate de rotular las opciones como "A. ...", "B. ...", etc. Si el docente ya marcó la respuesta correcta (por ejemplo con *, subrayado, negrita, círculo o clave al final), úsala como correctOption; si no la marcó, determina con precisión la letra correcta y añade una explicación breve y clara.
+   - "trueFalse": enunciados de Verdadero/Falso (V/F). Determina answer (true o false) y escribe una justificación breve acorde al nivel.
+   - "openQuestions": preguntas abiertas, de respuesta corta, completar, definir, calcular o explicar. Escribe expectedAnswer y gradingCriteria sencillos, claros y justos para el nivel "${params.level}".
+4. Puntaje:
+   - Si el docente indicó puntaje por pregunta (ej. "2 pts", "10 puntos"), respétalo.
+   - Si NO indicó puntaje, asigna puntajes enteros equilibrados a cada pregunta (por ejemplo, que sumen 100 puntos o un puntaje limpio como 50 o 10 por pregunta) y asegúrate de que "totalPoints" sea la suma exacta de todos los puntos.
+5. Si el docente dejó "Título o tema sugerido" vacío, crea un título corto y claro basado en las preguntas recibidas (máx. 120 caracteres).
+6. En "diagram", incluye un pequeño mapa resumen de 3 a 4 nodos sobre los temas evaluados en estas preguntas.
+7. Si las imágenes o el texto están completamente vacíos o ilegibles y no contienen ninguna pregunta real, devuelve los tres arreglos vacíos ([], [], []).
+
+${
+  params.rawText
+    ? `CONTENIDO DE TEXTO DEL DOCENTE (Word / TXT / Pegado):\n"""\n${params.rawText}\n"""`
+    : 'Lee cuidadosamente todas las fotografías y/o documento PDF adjuntos en orden.'
+}
+
+Responde únicamente con el objeto JSON válido siguiendo exactamente el esquema indicado.
+`.trim();
+}
+

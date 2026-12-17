@@ -5,7 +5,13 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI } from '@google/genai';
-import { buildModulePrompt, getSchemaForModule, gradingSchema } from './aiSchemas.js';
+import {
+  buildCustomEvaluationPrompt,
+  buildModulePrompt,
+  evaluationJsonSchema,
+  getSchemaForModule,
+  gradingSchema,
+} from './aiSchemas.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -901,6 +907,307 @@ export function createApiApp(): Express {
     }
   });
 
+  // Server-side Gemini Custom Teacher Evaluation Organizer (Photos, PDF, Word .docx text, or pasted text)
+  app.post('/api/ai/custom-evaluation', verifyFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const quotaCheck = await ensureBackendQuotaAndAutoRenew(req.user!.uid, req.user!.idToken);
+      if (!quotaCheck.allowed) {
+        res.status(quotaCheck.statusCode).json({
+          code: quotaCheck.code,
+          error: quotaCheck.error,
+          nextRenewalLabel: quotaCheck.serverTime.nextRenewalLabel,
+        });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      if (!ai) {
+        res.status(503).json({
+          error:
+            'Falta configurar la variable GEMINI_API_KEY en el servidor (en AI Studio: Settings > Secrets, o en Vercel: Settings > Environment Variables).',
+        });
+        return;
+      }
+
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as {
+        subject?: unknown;
+        topic?: unknown;
+        level?: unknown;
+        duration?: unknown;
+        fidelityMode?: unknown;
+        rawText?: unknown;
+        sourceFileName?: unknown;
+        sheetImages?: Array<{ base64?: unknown; mime?: unknown }>;
+        pdfDocument?: { base64?: unknown; mime?: unknown; fileName?: unknown } | null;
+      };
+
+      const subject = String(body.subject || '').trim().slice(0, 100);
+      const topic = String(body.topic || '').trim().slice(0, 200);
+      const level = String(body.level || 'Secundaria').trim().slice(0, 80);
+      const duration = String(body.duration || '60 minutos').trim().slice(0, 60);
+      const fidelityMode: 'exact' | 'polish' = body.fidelityMode === 'polish' ? 'polish' : 'exact';
+      const rawText = String(body.rawText || '').trim().slice(0, 30_000);
+      const sourceFileName = String(body.sourceFileName || '').trim().slice(0, 140);
+
+      if (!subject) {
+        res.status(400).json({ error: 'Selecciona o escribe la asignatura antes de organizar tus preguntas.' });
+        return;
+      }
+
+      const allowedImageMimes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+      const MAX_CUSTOM_IMAGES = 6;
+      const MAX_TOTAL_BINARY_BASE64_CHARS = 3_600_000;
+      const normalizedImages: Array<{ mimeType: string; data: string }> = [];
+      let totalBase64Chars = 0;
+
+      if (Array.isArray(body.sheetImages)) {
+        for (const img of body.sheetImages.slice(0, MAX_CUSTOM_IMAGES)) {
+          if (!img || typeof img.base64 !== 'string') continue;
+          const cleanBase64 = img.base64.replace(/^data:image\/\w+;base64,/, '').trim();
+          if (!cleanBase64) continue;
+          if (totalBase64Chars + cleanBase64.length > MAX_TOTAL_BINARY_BASE64_CHARS) {
+            break;
+          }
+          const safeMime = allowedImageMimes.has(String(img.mime)) ? String(img.mime) : 'image/jpeg';
+          normalizedImages.push({ mimeType: safeMime, data: cleanBase64 });
+          totalBase64Chars += cleanBase64.length;
+        }
+      }
+
+      let normalizedPdf: { data: string; fileName: string } | null = null;
+      if (body.pdfDocument && typeof body.pdfDocument === 'object' && typeof body.pdfDocument.base64 === 'string') {
+        const cleanPdfBase64 = body.pdfDocument.base64
+          .replace(/^data:application\/pdf;base64,/i, '')
+          .trim();
+        if (cleanPdfBase64) {
+          if (totalBase64Chars + cleanPdfBase64.length > MAX_TOTAL_BINARY_BASE64_CHARS) {
+            res.status(400).json({
+              error:
+                'El archivo PDF o las fotos exceden el tamaño permitido para el servidor. Sube un PDF de hasta 2.5 MB, un archivo Word (.docx) o hasta 6 fotos.',
+            });
+            return;
+          }
+          normalizedPdf = {
+            data: cleanPdfBase64,
+            fileName: String(body.pdfDocument.fileName || sourceFileName || 'evaluacion.pdf')
+              .trim()
+              .slice(0, 140),
+          };
+          totalBase64Chars += cleanPdfBase64.length;
+        }
+      }
+
+      if (normalizedImages.length === 0 && !normalizedPdf && rawText.length < 5) {
+        res.status(400).json({
+          error:
+            'Adjunta al menos una foto de tus preguntas, un archivo (Word .docx, PDF o TXT), o escribe tus preguntas antes de organizar.',
+        });
+        return;
+      }
+
+      const promptText = buildCustomEvaluationPrompt({
+        subject,
+        topic,
+        level,
+        duration,
+        fidelityMode,
+        rawText,
+        sourceFileName: normalizedPdf?.fileName || sourceFileName,
+        imageCount: normalizedImages.length,
+        hasPdf: Boolean(normalizedPdf),
+      });
+
+      const inputBlocks: Array<
+        | { type: 'text'; text: string }
+        | { type: 'image'; mime_type: string; data: string }
+        | { type: 'document'; mime_type: string; data: string }
+      > = [];
+
+      normalizedImages.forEach((img, index) => {
+        inputBlocks.push({
+          type: 'text',
+          text: `--- FOTO ${index + 1} DE ${normalizedImages.length} CON LAS PREGUNTAS DEL DOCENTE ---`,
+        });
+        inputBlocks.push({
+          type: 'image',
+          mime_type: img.mimeType,
+          data: img.data,
+        });
+      });
+
+      if (normalizedPdf) {
+        inputBlocks.push({
+          type: 'text',
+          text: `--- ARCHIVO PDF ADJUNTO DEL DOCENTE (${normalizedPdf.fileName}) ---`,
+        });
+        inputBlocks.push({
+          type: 'document',
+          mime_type: 'application/pdf',
+          data: normalizedPdf.data,
+        });
+      }
+
+      inputBlocks.push({
+        type: 'text',
+        text: promptText,
+      });
+
+      const interaction = await callGeminiWithBackoff(() =>
+        ai.interactions.create({
+          model: GEMINI_TEXT_MODEL,
+          input: inputBlocks,
+          system_instruction:
+            'Eres el organizador oficial de evaluaciones personalizadas de AULALISTA. Transcribes y estructuras fielmente las preguntas propias del docente desde fotografías, documentos PDF, archivos Word o texto, respetando estrictamente su nivel de dificultad y sin inventar preguntas adicionales.',
+          response_format: {
+            type: 'text',
+            mime_type: 'application/json',
+            schema: evaluationJsonSchema,
+          },
+          store: false,
+        })
+      );
+
+      const rawOutput = (interaction.output_text ?? '').trim();
+      if (!rawOutput) {
+        res.status(502).json({
+          error: 'No se recibió respuesta del motor de IA al organizar tus preguntas. Intenta nuevamente.',
+        });
+        return;
+      }
+
+      const parsed = safeParseGeminiJson<Record<string, unknown>>(rawOutput);
+
+      const rawMc = Array.isArray(parsed.multipleChoice) ? parsed.multipleChoice : [];
+      const rawTf = Array.isArray(parsed.trueFalse) ? parsed.trueFalse : [];
+      const rawOpen = Array.isArray(parsed.openQuestions) ? parsed.openQuestions : [];
+
+      const multipleChoice = rawMc
+        .slice(0, 40)
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item, idx) => {
+          const question = String(item.question || '').trim();
+          const options = Array.isArray(item.options)
+            ? item.options.map((opt) => String(opt || '').trim()).filter(Boolean).slice(0, 8)
+            : [];
+          const points = Math.max(1, Math.min(100, Math.round(Number(item.points) || 5)));
+          return {
+            number: idx + 1,
+            question,
+            options,
+            correctOption: String(item.correctOption || 'A').trim().slice(0, 120),
+            explanation: String(item.explanation || 'Respuesta verificada según la clave docente.').trim(),
+            points,
+          };
+        })
+        .filter((item) => item.question.length > 0 && item.options.length >= 2);
+
+      const trueFalse = rawTf
+        .slice(0, 40)
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item, idx) => {
+          const statement = String(item.statement || '').trim();
+          const points = Math.max(1, Math.min(100, Math.round(Number(item.points) || 5)));
+          return {
+            number: idx + 1,
+            statement,
+            answer: Boolean(item.answer),
+            justification: String(item.justification || 'Justificación según el contenido evaluado.').trim(),
+            points,
+          };
+        })
+        .filter((item) => item.statement.length > 0);
+
+      const openQuestions = rawOpen
+        .slice(0, 40)
+        .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+        .map((item, idx) => {
+          const question = String(item.question || '').trim();
+          const points = Math.max(1, Math.min(100, Math.round(Number(item.points) || 10)));
+          const responseLines = Math.max(2, Math.min(8, Math.round(Number(item.responseLines) || 3)));
+          return {
+            number: idx + 1,
+            question,
+            expectedAnswer: String(item.expectedAnswer || 'Respuesta clara acorde al tema visto en clase.').trim(),
+            gradingCriteria: String(
+              item.gradingCriteria || 'Se evalúa claridad, pertinencia y comprensión del concepto.'
+            ).trim(),
+            responseLines,
+            points,
+          };
+        })
+        .filter((item) => item.question.length > 0);
+
+      const detectedTotalQuestions = multipleChoice.length + trueFalse.length + openQuestions.length;
+      if (detectedTotalQuestions === 0) {
+        res.status(422).json({
+          error:
+            'No logramos identificar preguntas legibles en el archivo o las fotos enviadas. Asegúrate de que la foto esté bien iluminada y enfocada, o que el documento contenga texto de preguntas.',
+        });
+        return;
+      }
+
+      const computedTotalPoints =
+        multipleChoice.reduce((sum, q) => sum + q.points, 0) +
+        trueFalse.reduce((sum, q) => sum + q.points, 0) +
+        openQuestions.reduce((sum, q) => sum + q.points, 0);
+
+      const rawDiagram = parsed.diagram && typeof parsed.diagram === 'object'
+        ? (parsed.diagram as Record<string, unknown>)
+        : null;
+      const rawNodes = Array.isArray(rawDiagram?.nodes)
+        ? rawDiagram.nodes
+            .filter((n): n is Record<string, unknown> => Boolean(n && typeof n === 'object'))
+            .map((n) => ({
+              label: String(n.label || '').trim().slice(0, 80),
+              detail: String(n.detail || '').trim().slice(0, 180),
+            }))
+            .filter((n) => n.label.length > 0)
+            .slice(0, 6)
+        : [];
+
+      const safeTitle =
+        String(parsed.title || '').trim().slice(0, 190) ||
+        (topic ? `Evaluación de ${subject}: ${topic}` : `Evaluación personalizada de ${subject}`).slice(0, 190);
+
+      const content = {
+        title: safeTitle,
+        instructions:
+          String(parsed.instructions || '').trim().slice(0, 1200) ||
+          'Lee cuidadosamente cada pregunta antes de responder. Responde con claridad y revisa tus respuestas antes de entregar.',
+        totalPoints: computedTotalPoints,
+        estimatedDuration: String(parsed.estimatedDuration || duration).trim().slice(0, 60) || duration,
+        multipleChoice,
+        trueFalse,
+        openQuestions,
+        diagram: {
+          title: String(rawDiagram?.title || `Mapa de temas: ${safeTitle}`).trim().slice(0, 120),
+          subtitle: String(rawDiagram?.subtitle || `${subject} · ${level}`).trim().slice(0, 160),
+          nodes:
+            rawNodes.length >= 2
+              ? rawNodes
+              : [
+                  { label: subject, detail: 'Asignatura o especialidad evaluada.' },
+                  { label: `${detectedTotalQuestions} preguntas`, detail: 'Preguntas personalizadas del docente.' },
+                  { label: `Puntaje total: ${computedTotalPoints}`, detail: 'Distribución equilibrada para calificar.' },
+                ],
+        },
+      };
+
+      res.json({
+        content,
+        detectedTopic: topic || safeTitle,
+        detectedCount: detectedTotalQuestions,
+      });
+    } catch (err: unknown) {
+      respondGeminiError(
+        res,
+        '/api/ai/custom-evaluation',
+        err,
+        'No fue posible organizar tus preguntas personalizadas. Intenta nuevamente.'
+      );
+    }
+  });
+
   // Server-side Gemini AI Educational Assistant (Multi-turn chat)
   app.post('/api/ai/assistant', verifyFirebaseAuth, async (req: AuthenticatedRequest, res: Response) => {
     try {
@@ -1764,10 +2071,10 @@ EVALUACIÓN:
 - Nombre indicado por el docente: ${cleanStudentLabel || '(No ingresado manualmente — intenta leer el nombre del estudiante en el encabezado de las hojas si aparece)'}
 
 CLAVE Y PREGUNTAS DE LA EVALUACIÓN (JSON):
-${JSON.stringify(evaluationContent).slice(0, 14000)}
+${JSON.stringify(evaluationContent).slice(0, 45000)}
 
 RESPUESTAS DIGITADAS POR EL DOCENTE (JSON — puede estar vacío si el docente solo subió fotos):
-${JSON.stringify(studentResponses || {}).slice(0, 8000)}
+${JSON.stringify(studentResponses || {}).slice(0, 20000)}
 
 ${
   pageCount > 0

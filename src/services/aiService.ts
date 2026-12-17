@@ -107,3 +107,58 @@ export async function askEducationalAssistant(params: {
 
   return payload.reply;
 }
+
+export async function generateCustomEvaluationFromInput(params: {
+  subject: string;
+  topic?: string;
+  level: string;
+  duration: string;
+  fidelityMode: 'exact' | 'polish';
+  rawText?: string;
+  sourceFileName?: string;
+  sheetImages?: Array<{ base64: string; mime: string }>;
+  pdfDocument?: { base64: string; mime: string; fileName: string } | null;
+}): Promise<{
+  content: import('../types').EvaluationContent;
+  detectedTopic: string;
+  detectedCount: number;
+}> {
+  const headers = await getAuthHeaders();
+  let res: Response;
+  try {
+    res = await fetch('/api/ai/custom-evaluation', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(params),
+    });
+  } catch {
+    throw new Error(
+      'No se pudo conectar con el servidor de IA para organizar tus preguntas. Revisa tu conexión e intenta nuevamente.'
+    );
+  }
+
+  const payload = await parseApiJsonResponse<{
+    content?: import('../types').EvaluationContent;
+    detectedTopic?: string;
+    detectedCount?: number;
+    error?: string;
+  }>(res, 'No fue posible organizar tus preguntas personalizadas. Intenta nuevamente.');
+
+  if (!payload.content) {
+    throw new Error(
+      payload.error || 'No fue posible organizar tus preguntas personalizadas. Intenta nuevamente.'
+    );
+  }
+
+  return {
+    content: payload.content,
+    detectedTopic: payload.detectedTopic || params.topic || payload.content.title,
+    detectedCount:
+      typeof payload.detectedCount === 'number'
+        ? payload.detectedCount
+        : (payload.content.multipleChoice?.length || 0) +
+          (payload.content.trueFalse?.length || 0) +
+          (payload.content.openQuestions?.length || 0),
+  };
+}
+
