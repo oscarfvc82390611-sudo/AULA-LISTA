@@ -4,14 +4,17 @@ import {
   Check,
   ChevronLeft,
   ChevronRight,
+  Copy,
   Download,
   Edit3,
+  ExternalLink,
   Eye,
   EyeOff,
   FileDown,
   FileSpreadsheet,
   Loader2,
   Maximize2,
+  MessageCircle,
   Minimize2,
   QrCode,
   Save,
@@ -21,15 +24,23 @@ import {
 } from 'lucide-react';
 import { MODULE_METADATA } from '../constants/education';
 import { exportMaterialToExcel, exportMaterialToPdf, exportMaterialToWord } from '../services/documentExporter';
+import {
+  buildOnlineExamUrl,
+  buildOnlineExamWhatsAppUrl,
+  listTeacherOnlineExams,
+  publishOrSyncOnlineExam,
+} from '../services/onlineExamService';
 import { getOrCreateEvaluationQr, renderQrCodeDataUrl } from '../services/qrSecurityService';
 import type {
   ActivityConfig,
   ClassContent,
   EducationalDiagram,
+  EducationalMaterial,
   EvaluationContent,
   LearningGuideContent,
   MaterialContent,
   ModuleType,
+  OnlineExam,
   PresentationContent,
   WorkshopContent,
 } from '../types';
@@ -115,6 +126,13 @@ export const MaterialViewer: React.FC<MaterialViewerProps> = ({
   const [evalQrDataUrl, setEvalQrDataUrl] = useState<string | null>(null);
   const [qrError, setQrError] = useState<string | null>(null);
 
+  // Direct Online Exam (WhatsApp) share drawer state
+  const [onlinePanelOpen, setOnlinePanelOpen] = useState(false);
+  const [publishingOnline, setPublishingOnline] = useState(false);
+  const [onlineExam, setOnlineExam] = useState<OnlineExam | null>(null);
+  const [onlineError, setOnlineError] = useState<string | null>(null);
+  const [copiedOnlineLink, setCopiedOnlineLink] = useState(false);
+
   // Presentation projector state
   const [activeSlideIdx, setActiveSlideIdx] = useState(0);
   const [isProjecting, setIsProjecting] = useState(false);
@@ -135,6 +153,16 @@ export const MaterialViewer: React.FC<MaterialViewerProps> = ({
     }
     setActiveSlideIdx(0);
   }, [content, config.topic, moduleType]);
+
+  useEffect(() => {
+    setEvalQrToken(null);
+    setEvalQrDataUrl(null);
+    setQrPanelOpen(false);
+    setOnlineExam(null);
+    setOnlinePanelOpen(false);
+    setOnlineError(null);
+    setCopiedOnlineLink(false);
+  }, [materialId]);
 
   // Keyboard navigation in presentation projection mode
   useEffect(() => {
@@ -188,6 +216,73 @@ export const MaterialViewer: React.FC<MaterialViewerProps> = ({
       } finally {
         setLoadingQr(false);
       }
+    }
+  };
+
+  const handleToggleOnlineWhatsApp = async () => {
+    if (onlinePanelOpen && onlineExam) {
+      setOnlinePanelOpen(false);
+      return;
+    }
+    if (moduleType !== 'evaluacion' || !materialId || !ownerId) return;
+
+    setOnlineError(null);
+    setOnlinePanelOpen(true);
+    setPublishingOnline(true);
+    try {
+      let existing = onlineExam;
+      if (!existing) {
+        const allExams = await listTeacherOnlineExams(ownerId);
+        existing = allExams.find((ex) => ex.evaluationId === materialId) || null;
+      }
+
+      const evaluationRecord: EducationalMaterial = {
+        id: materialId,
+        ownerId,
+        type: 'evaluacion',
+        title: content.title || config.topic,
+        subject: config.subject,
+        topic: config.topic || content.title || 'Evaluación',
+        level: config.level,
+        studentAge: config.studentAge,
+        studentCount: config.studentCount,
+        duration: config.duration,
+        difficulty: config.difficulty,
+        learningObjective: config.learningObjective,
+        extraInstructions: config.extraInstructions,
+        content,
+        favorite: isFavorite,
+        createdAt: null,
+        updatedAt: null,
+      };
+
+      const published = await publishOrSyncOnlineExam({
+        evaluation: evaluationRecord,
+        teacherName,
+        institution,
+        existingExam: existing,
+        active: true,
+      });
+      setOnlineExam(published);
+    } catch (err) {
+      setOnlineError(
+        err instanceof Error
+          ? err.message
+          : 'No fue posible activar el enlace en línea para WhatsApp. Intenta nuevamente.'
+      );
+    } finally {
+      setPublishingOnline(false);
+    }
+  };
+
+  const handleCopyOnlineLink = async () => {
+    if (!onlineExam) return;
+    try {
+      await navigator.clipboard.writeText(buildOnlineExamUrl(onlineExam.shareToken));
+      setCopiedOnlineLink(true);
+      setTimeout(() => setCopiedOnlineLink(false), 2500);
+    } catch {
+      setOnlineError('No se pudo copiar automáticamente; selecciona el enlace manualmente.');
     }
   };
 
@@ -495,14 +590,36 @@ export const MaterialViewer: React.FC<MaterialViewerProps> = ({
           )}
 
           {moduleType === 'evaluacion' && materialId && ownerId && (
-            <button
-              type="button"
-              onClick={() => void handleToggleQrPanel()}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-slate-300 text-[#0B1F3A] text-xs font-semibold hover:bg-slate-50 whitespace-nowrap cursor-pointer"
-            >
-              <QrCode className="w-4 h-4 text-[#0891B2]" />
-              <span>{qrPanelOpen ? 'Ocultar QR docente' : 'Código QR protegido'}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                disabled={publishingOnline}
+                onClick={() => void handleToggleOnlineWhatsApp()}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-[#16A34A] text-white text-xs font-semibold hover:bg-[#15803D] disabled:opacity-60 whitespace-nowrap cursor-pointer shadow-sm"
+              >
+                {publishingOnline ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <MessageCircle className="w-4 h-4" />
+                )}
+                <span>
+                  {publishingOnline
+                    ? 'Creando enlace...'
+                    : onlinePanelOpen
+                      ? 'Ocultar enlace WhatsApp'
+                      : 'Enviar por WhatsApp (En Línea)'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleToggleQrPanel()}
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-white border border-slate-300 text-[#0B1F3A] text-xs font-semibold hover:bg-slate-50 whitespace-nowrap cursor-pointer"
+              >
+                <QrCode className="w-4 h-4 text-[#0891B2]" />
+                <span>{qrPanelOpen ? 'Ocultar QR docente' : 'Código QR protegido'}</span>
+              </button>
+            </>
           )}
         </div>
 
@@ -539,6 +656,91 @@ export const MaterialViewer: React.FC<MaterialViewerProps> = ({
           </div>
         )}
       </div>
+
+      {/* Direct WhatsApp Online Exam Share Drawer */}
+      {onlinePanelOpen && moduleType === 'evaluacion' && materialId && ownerId && (
+        <div className="px-6 py-5 bg-emerald-50/70 border-b border-emerald-200">
+          {publishingOnline ? (
+            <div className="flex items-center gap-2.5 text-xs text-emerald-900">
+              <Loader2 className="w-4 h-4 animate-spin text-[#16A34A]" />
+              <span>Activando enlace seguro sin clave de respuestas para tus estudiantes...</span>
+            </div>
+          ) : onlineError ? (
+            <p className="text-xs text-red-700">{onlineError}</p>
+          ) : onlineExam ? (
+            <div className="space-y-3">
+              <div className="flex items-start gap-2.5">
+                <MessageCircle className="w-4 h-4 text-[#16A34A] mt-0.5 shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-[#0B1F3A]">
+                    ¡Enlace listo para enviar al grupo de WhatsApp!
+                  </p>
+                  <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                    Tus estudiantes abren el enlace desde celular o computador sin crear cuenta, responden
+                    y sus respuestas te llegan directo a <strong>Calificador IA → En Línea (WhatsApp)</strong>.
+                    La clave de respuestas nunca se muestra al estudiante.
+                  </p>
+                </div>
+              </div>
+
+              <div className="px-3 py-2 rounded-xl bg-white border border-emerald-200 text-xs font-mono text-slate-700 break-all">
+                {buildOnlineExamUrl(onlineExam.shareToken)}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <a
+                  href={buildOnlineExamWhatsAppUrl(onlineExam)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#16A34A] text-white text-xs font-semibold hover:bg-[#15803D] cursor-pointer"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>Compartir por WhatsApp</span>
+                </a>
+
+                <button
+                  type="button"
+                  onClick={() => void handleCopyOnlineLink()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-[#0B1F3A] text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+                >
+                  {copiedOnlineLink ? (
+                    <>
+                      <Check className="w-3.5 h-3.5 text-emerald-600" />
+                      <span>¡Enlace copiado!</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="w-3.5 h-3.5" />
+                      <span>Copiar enlace</span>
+                    </>
+                  )}
+                </button>
+
+                <a
+                  href={buildOnlineExamUrl(onlineExam.shareToken)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-slate-300 text-[#0B1F3A] text-xs font-semibold hover:bg-slate-50 cursor-pointer"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-[#1D63FF]" />
+                  <span>Ver como estudiante</span>
+                </a>
+
+                {onOpenCalificador && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenCalificador()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#0B1F3A] text-white text-xs font-semibold hover:bg-[#14335D] cursor-pointer"
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5" />
+                    <span>Ver respuestas y calificar</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )}
 
       {/* Protected Evaluation QR Drawer */}
       {qrPanelOpen && moduleType === 'evaluacion' && materialId && ownerId && (
